@@ -1095,8 +1095,9 @@ impl BcGen {
     }
 }
 
-impl CodegenTarget for BcGen {
-    fn generate(&mut self, modules: Vec<Module>) -> ModuleMap {
+impl BcGen {
+    /// Generate the bytefile together with the symbolic instructions before encoding.
+    pub fn generate_with_ir(&mut self, modules: Vec<Module>) -> (ModuleMap, Vec<Instruction>) {
         assert!(!modules.is_empty(), "no modules to compile");
 
         self.bytefile = Bytefile::new();
@@ -1168,7 +1169,13 @@ impl CodegenTarget for BcGen {
 
         module_map.insert(output_path, self.bytefile.encode());
 
-        module_map
+        (module_map, instrs)
+    }
+}
+
+impl CodegenTarget for BcGen {
+    fn generate(&mut self, modules: Vec<Module>) -> ModuleMap {
+        self.generate_with_ir(modules).0
     }
 
     fn emit_function_def(
