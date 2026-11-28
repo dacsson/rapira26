@@ -544,6 +544,7 @@ impl Display for Bytefile {
         write!(f, "\\-----------------------------\n")?;
 
         // TODO: mark each function
+        decoder.ip = 0;
         while decoder.ip < self.code_section.len() {
             let encoding = decoder.next::<u8>().map_err(|_| std::fmt::Error)?;
             let instr = decoder.decode(encoding).map_err(|_| std::fmt::Error)?;
