@@ -20,7 +20,7 @@ void *RAP_foreign_payload(RAP_Value value) {
 }
 
 bool RAP_borrow_tuple_items(RAP_Value value, const RAP_Value **items,
-                            size_t *count) {
+                           size_t *count) {
   if (!RAP_IS_TUPLE(value))
     return false;
   *items = RAP_GET_TUPLE_VAL(value)->items;
@@ -28,6 +28,7 @@ bool RAP_borrow_tuple_items(RAP_Value value, const RAP_Value **items,
   return true;
 }
 
+// Writes a bounded error message, allowing a zero-capacity destination.
 static bool text_error(char *error, size_t capacity, const char *message) {
   if (capacity > 0)
     snprintf(error, capacity, "%s", message);
@@ -35,7 +36,7 @@ static bool text_error(char *error, size_t capacity, const char *message) {
 }
 
 bool RAP_copy_text_utf8(RAP_Value value, char **result, size_t *length,
-                        char *error, size_t error_capacity) {
+                       char *error, size_t error_capacity) {
   if (!RAP_IS_TEXT(value))
     return text_error(error, error_capacity,
                       "Ожидался текст для преобразования в UTF-8");
@@ -70,4 +71,6 @@ bool RAP_copy_text_utf8(RAP_Value value, char **result, size_t *length,
   return true;
 }
 
-void RAP_free_text_utf8(char *text) { free(text); }
+void RAP_free_text_utf8(char *text) {
+  free(text);
+}

@@ -349,6 +349,7 @@ impl Interpreter {
         become self.dispatch()
     }
 
+    /// Invokes a callable value, dispatching foreign calls through libffi
     fn eval_callc(&mut self) -> Result<(), InterpreterError> {
         let argument_count = self.decoder.next::<i32>()?;
         let argument_count = usize::try_from(argument_count)
@@ -392,6 +393,7 @@ impl Interpreter {
         become self.dispatch()
     }
 
+    /// Drops stack-owned references consumed by a foreign operation
     fn release_native_operands(&mut self, start: usize) {
         for argument in self.operand_stack.drain(start..) {
             Self::dec_ref_if_ptr(argument);
@@ -644,6 +646,7 @@ impl Interpreter {
         become self.dispatch()
     }
 
+    /// Runs a foreign builtin, consuming its operands and pushing an owned result
     fn eval_foreign_builtin(&mut self, name: Builtin, count: i32) -> Result<(), InterpreterError> {
         if name == Builtin::Native && count != 4 {
             return Err(InterpreterError::NativeError(

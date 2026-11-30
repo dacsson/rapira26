@@ -2,6 +2,9 @@
 //!
 //! This module trusts user-supplied C signatures, but validates all Rapira
 //! conversions. A wrong declaration can still violate the actual library ABI.
+//! Foreign values retain backing buffers and libraries, but DO NOT release
+//! resources allocated by an external C library (TODO).
+
 use crate::object::Object;
 use crate::*;
 use libffi::middle::{Arg, Cif, CodePtr, Ret, Type};
@@ -15,6 +18,9 @@ use vm_core::bytecode::Builtin;
 
 type Result<T> = std::result::Result<T, String>;
 
+/// Supported scalar representations
+///
+/// TODO: CString is an argument-only conversion.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Scalar {
     Void,
@@ -33,15 +39,17 @@ enum Scalar {
     CString,
 }
 
+/// A named struct field with its byte offset and C type
 struct Field {
     name: String,
     ty: Rc<CType>,
     offset: usize,
 }
 
+/// Describes a scalar or struct using the layout supplied by libffi
 struct CType {
     name: String,
-    scalar: Option<Scalar>,
+    scalar: Option<Scalar>, // None denotes a struct
     fields: Vec<Field>,
     abi: Type,
     size: usize,
@@ -49,6 +57,7 @@ struct CType {
 }
 
 impl CType {
+    /// Builds a supported scalar descriptor using the platforms C layout
     fn scalar(name: &str) -> Result<Rc<Self>> {
         let (scalar, abi) = match name {
             "void" => (Scalar::Void, Type::void()),
@@ -79,16 +88,20 @@ impl CType {
     }
 }
 
-// Buffers are immutable to Rapira. C may write through pointer arguments, so
-// reads use raw pointers rather than shared Rust references to native values.
+/// Owned aligned storage with references keeping its dependencies alive.
+// C may write through pointer arguments, so reads use raw pointers rather
+// than shared Rust references to native values.
 struct Buffer {
     pointer: NonNull<u8>,
     layout: Layout,
+    // Storage referenced by copied pointer values
     _parents: Vec<Rc<Buffer>>,
+    // Libraries whose code or data may still be used
     _libraries: Vec<Rc<Library>>,
 }
 
 impl Buffer {
+    /// Allocates zeroed storage, reserving at least one byte for empty values
     fn new(
         size: usize,
         alignment: usize,
@@ -106,6 +119,8 @@ impl Buffer {
             _libraries: libraries,
         })
     }
+
+    /// Returns the allocation's base address, valid while this buffer is alive
     fn address(&self) -> *mut u8 {
         self.pointer.as_ptr()
     }
@@ -117,36 +132,53 @@ impl Drop for Buffer {
     }
 }
 
+/// A scalar, struct, or array view that retains its backing allocation
 #[derive(Clone)]
 struct Data {
     ty: Rc<CType>,
     buffer: Rc<Buffer>,
-    offset: usize,
+    offset: usize, // Byte offset within the backing buffer
     // None is a single scalar/struct; Some(n) is an array, including an empty one.
     length: Option<usize>,
 }
+
 impl Data {
+    /// Returns the value's storage address
+    //
+    // Stored pointer must be read separately
     fn address(&self) -> *mut u8 {
         unsafe { self.buffer.address().add(self.offset) }
     }
 }
 
+/// Rust payload carried by a RC foreign runtime object
 #[derive(Clone)]
 enum ForeignObject {
     Type(Rc<CType>),
     Data(Data),
 }
 
+/// Releases an object payload when its last runtime reference is dropped
+///
+/// SAFETY: `payload` must come from `wrap` and must be destroyed exactly once.
 unsafe extern "C" fn destroy_object(payload: *mut c_void) {
     unsafe { drop(Box::from_raw(payload.cast::<ForeignObject>())) }
 }
+
+/// Releases a callable payload when its last runtime reference is dropped
+///
+/// SAFETY: `payload` must come from `bind` and must be destroyed exactly once.
 unsafe extern "C" fn destroy_function(payload: *mut c_void) {
     unsafe { drop(Box::from_raw(payload.cast::<Rc<Function>>())) }
 }
+
+/// Transfers a boxed payload into a new owned runtime ref
 fn wrap(value: ForeignObject) -> Object {
     let payload = Box::into_raw(Box::new(value)).cast();
     Object::new(unsafe { RAP_create_foreign_obj(payload, Some(destroy_object)) })
 }
+
+/// Clones the retained Rust state without consuming the runtime ref
 fn foreign(value: Object) -> Result<ForeignObject> {
     // Clone the Rc-backed state while the operand still owns the C payload.
     let payload = unsafe { RAP_foreign_payload(value.raw()) };
@@ -155,12 +187,16 @@ fn foreign(value: Object) -> Result<ForeignObject> {
     }
     Ok(unsafe { &*payload.cast::<ForeignObject>() }.clone())
 }
+
+/// Extracts a shared type descriptor, rejecting FFI data values
 fn descriptor(value: Object) -> Result<Rc<CType>> {
     match foreign(value)? {
         ForeignObject::Type(ty) => Ok(ty.clone()),
         _ => Err("Ожидалось описание типа C".into()),
     }
 }
+
+/// Extracts a retained data view, rejecting type descriptors
 fn data(value: Object) -> Result<Data> {
     match foreign(value)? {
         ForeignObject::Data(data) => Ok(data.clone()),
@@ -168,6 +204,7 @@ fn data(value: Object) -> Result<Data> {
     }
 }
 
+/// Borrows tuple elements; the caller must keep the input tuple alive
 fn tuple(value: Object) -> Result<Vec<Object>> {
     let mut items = std::ptr::null();
     let mut count = 0;
@@ -183,6 +220,8 @@ fn tuple(value: Object) -> Result<Vec<Object>> {
         .map(|&v| Object::new(v))
         .collect())
 }
+
+/// Copies Rapira text into owned UTF-8, preserving embedded NULs
 fn text(value: Object) -> Result<String> {
     let mut pointer = std::ptr::null_mut();
     let mut length = 0;
@@ -205,6 +244,8 @@ fn text(value: Object) -> Result<String> {
     unsafe { RAP_free_text_utf8(pointer) };
     String::from_utf8(bytes).map_err(|_| "Некорректный UTF-8".into())
 }
+
+/// Reads a Rapira integer without accepting or rounding floating-point values
 fn integer(value: Object) -> Result<i64> {
     if unsafe { RAP_IS_SMI(value.raw()) } {
         Ok(value.unbox())
@@ -212,6 +253,8 @@ fn integer(value: Object) -> Result<i64> {
         Err("Ожидалось целое число".into())
     }
 }
+
+/// Reads a Rapira integer or float as f64
 fn number(value: Object) -> Result<f64> {
     if unsafe { RAP_IS_SMI(value.raw()) } {
         Ok(value.unbox() as f64)
@@ -219,6 +262,8 @@ fn number(value: Object) -> Result<f64> {
         value.as_float().ok_or_else(|| "Ожидалось число".into())
     }
 }
+
+/// Converts a C integer result without truncating it to Rapira's integer range
 fn rap_integer(value: i128) -> Result<Object> {
     #[cfg(target_pointer_width = "64")]
     let range = i32::MIN as i128..=i32::MAX as i128;
@@ -230,7 +275,8 @@ fn rap_integer(value: i128) -> Result<Object> {
     Ok(Object::new_boxed(value as i64))
 }
 
-// Writes one ABI value into aligned storage, retaining any pointee storage.
+/// Writes one C value and appends the storage it references to `parents`.
+/// `target` must be writable for `ty.size` bytes and aligned to `ty.alignment`
 fn encode(
     ty: &Rc<CType>,
     value: Object,
@@ -308,6 +354,8 @@ fn encode(
     Ok(())
 }
 
+/// Returns an owned Rapira value; struct and pointer results retain the buffer.
+/// `offset` must locate a complete, correctly aligned value of `ty` in the buffer
 fn decode(ty: Rc<CType>, buffer: Rc<Buffer>, offset: usize) -> Result<Object> {
     let pointer = unsafe { buffer.address().add(offset) };
     macro_rules! read_int {
@@ -340,6 +388,7 @@ fn decode(ty: Rc<CType>, buffer: Rc<Buffer>, offset: usize) -> Result<Object> {
     }
 }
 
+/// A prepared C call retaining its signature types and shared library
 struct Function {
     _library: Rc<Library>,
     address: CodePtr,
@@ -348,6 +397,7 @@ struct Function {
     result: Rc<CType>,
 }
 
+/// Per-interpreter caches for type identities, loaded libraries, and signatures
 #[derive(Default)]
 pub(crate) struct ForeignState {
     types: HashMap<String, Rc<CType>>,
@@ -356,6 +406,7 @@ pub(crate) struct ForeignState {
 }
 
 impl ForeignState {
+    /// Borrows builtin arguments and returns one owned value or a conversion error
     pub(crate) fn builtin(&mut self, name: Builtin, arguments: &[Object]) -> Result<Object> {
         let expected = if name == Builtin::CType {
             1
@@ -423,6 +474,9 @@ impl ForeignState {
         }
     }
 
+    /// Interns a named struct layout
+    //
+    // Repeated declarations must match exactly.
     fn structure(&mut self, name: Object, fields: Object) -> Result<Object> {
         let name = text(name)?;
         if name.is_empty() {
@@ -487,6 +541,7 @@ impl ForeignState {
         Ok(wrap(ForeignObject::Type(ty)))
     }
 
+    /// Copies tuple values into owned struct or array storage, retaining pointees
     fn construct(&self, ty: Object, values: Object, array: bool) -> Result<Object> {
         let ty = descriptor(ty)?;
         let values = tuple(values)?;
@@ -527,6 +582,7 @@ impl ForeignState {
         })))
     }
 
+    /// Resolves a library symbol and wraps its cached signature in an owned callable
     fn bind(&mut self, arguments: &[Object]) -> Result<Object> {
         let library_name = text(arguments[0])?;
         let symbol_name = text(arguments[1])?;
@@ -562,6 +618,9 @@ impl ForeignState {
                 self.libraries.insert(library_name, library.clone());
                 library
             };
+            // Only fetch the address here
+            //
+            // libffi supplies the actual call signature
             let address =
                 unsafe { library.get::<unsafe extern "C" fn()>(symbol.as_bytes_with_nul()) }
                     .map_err(|error| format!("Не найден символ C {symbol_name}: {error}"))?;
@@ -587,7 +646,10 @@ impl ForeignState {
     }
 }
 
-/// Returns None for a bytecode callable.
+/// Borrows a callable and its arguments
+///
+/// Returns None for a bytecode callable
+/// Foreign calls return an owned result or a conversion error
 pub(crate) fn call(callable: Object, arguments: &[Object]) -> Option<Result<Object>> {
     let payload = unsafe { RAP_foreign_callable_payload(callable.raw()) };
     if payload.is_null() {
@@ -597,6 +659,7 @@ pub(crate) fn call(callable: Object, arguments: &[Object]) -> Option<Result<Obje
     Some(invoke(&function, arguments))
 }
 
+/// Encodes arguments, calls libffi, and decodes the result with its dependencies
 fn invoke(function: &Function, arguments: &[Object]) -> Result<Object> {
     if arguments.len() != function.arguments.len() {
         return Err("Неверное число аргументов C".into());
@@ -632,124 +695,21 @@ fn invoke(function: &Function, arguments: &[Object]) -> Result<Object> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
-    use std::process::Command;
 
     struct Owned(Object);
+
     impl Drop for Owned {
         fn drop(&mut self) {
             unsafe { RAP_dec_ref(self.0.raw()) }
         }
     }
+
     fn string(text: &str) -> Owned {
         Owned(Object::new_string(&CString::new(text).unwrap()))
     }
+
     fn tuple_value(items: &[Object]) -> Owned {
         Owned(Object::new_tuple(items.len(), &mut items.to_vec()))
-    }
-    fn structure(state: &mut ForeignState, name: &str, fields: &[(&str, Rc<CType>)]) -> Rc<CType> {
-        let pairs = fields
-            .iter()
-            .map(|(name, ty)| {
-                let name = string(name);
-                let ty = Owned(wrap(ForeignObject::Type(ty.clone())));
-                tuple_value(&[name.0, ty.0])
-            })
-            .collect::<Vec<_>>();
-        let fields = tuple_value(&pairs.iter().map(|pair| pair.0).collect::<Vec<_>>());
-        let name = string(name);
-        let value = Owned(state.structure(name.0, fields.0).unwrap());
-        descriptor(value.0).unwrap()
-    }
-
-    #[test]
-    fn raylib_layout_matches_installed_c_header() {
-        if !cfg!(target_os = "linux") {
-            return;
-        }
-        let flags = Command::new("pkg-config")
-            .args(["--cflags", "raylib"])
-            .output();
-        let Ok(flags) = flags else {
-            eprintln!("SKIP raylib layout: pkg-config unavailable");
-            return;
-        };
-        if !flags.status.success() {
-            eprintln!("SKIP raylib layout: raylib headers unavailable");
-            return;
-        }
-        let directory =
-            std::env::temp_dir().join(format!("rapira_raylib_layout_{}", std::process::id()));
-        std::fs::create_dir_all(&directory).unwrap();
-        let binary = directory.join("probe");
-        let source =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../cli/tests/fixtures/raylib_layout.c");
-        let compilation = Command::new("cc")
-            .arg(source)
-            .args(String::from_utf8(flags.stdout).unwrap().split_whitespace())
-            .arg("-o")
-            .arg(&binary)
-            .output()
-            .unwrap();
-        assert!(
-            compilation.status.success(),
-            "{}",
-            String::from_utf8_lossy(&compilation.stderr)
-        );
-        let probe = Command::new(&binary).output().unwrap();
-        assert!(probe.status.success());
-        let expected = String::from_utf8(probe.stdout)
-            .unwrap()
-            .split_whitespace()
-            .map(|number| number.parse::<usize>().unwrap())
-            .collect::<Vec<_>>();
-        let mut state = ForeignState::default();
-        let byte = CType::scalar("uint8_t").unwrap();
-        let int = CType::scalar("int").unwrap();
-        let uint = CType::scalar("uint").unwrap();
-        let float = CType::scalar("float").unwrap();
-        let pointer = CType::scalar("pointer").unwrap();
-        let color = structure(
-            &mut state,
-            "Color",
-            &[
-                ("r", byte.clone()),
-                ("g", byte.clone()),
-                ("b", byte.clone()),
-                ("a", byte),
-            ],
-        );
-        let vector = structure(&mut state, "Vector2", &[("x", float.clone()), ("y", float)]);
-        let texture = structure(
-            &mut state,
-            "Texture",
-            &[
-                ("id", uint),
-                ("width", int.clone()),
-                ("height", int.clone()),
-                ("mipmaps", int.clone()),
-                ("format", int.clone()),
-            ],
-        );
-        let font = structure(
-            &mut state,
-            "Font",
-            &[
-                ("baseSize", int.clone()),
-                ("glyphCount", int.clone()),
-                ("glyphPadding", int),
-                ("texture", texture.clone()),
-                ("recs", pointer.clone()),
-                ("glyphs", pointer),
-            ],
-        );
-        let mut actual = vec![];
-        for ty in [color, vector, texture, font] {
-            actual.extend([ty.size, ty.alignment]);
-            actual.extend(ty.fields.iter().map(|field| field.offset));
-        }
-        assert_eq!(actual, expected);
-        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

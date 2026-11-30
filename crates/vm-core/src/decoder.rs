@@ -375,7 +375,9 @@ impl Decoder {
                 let name_: &i32 = name.into();
                 buf.push(0x70 + (*name_ as u8));
 
-                // Payload presence depends on the builtin, even when n is zero.
+                // Lread/Lwrite pack argument counts and flags into `n`.
+                // FFI builtins use `n` as an ordinary argument count.
+                // These builtins always encode the payload, including when n is zero.
                 if name.has_argument_count() {
                     buf.extend(&n.to_le_bytes());
                 }
