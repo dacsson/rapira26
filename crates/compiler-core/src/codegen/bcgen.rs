@@ -21,7 +21,14 @@ use crate::{
     module::Module,
 };
 
-const BUILTIN_FUNCS: [(&str, Builtin); 13] = [
+const BUILTIN_FUNCS: [(&str, Builtin); 20] = [
+    ("подкл_си", Builtin::Native),
+    ("си_тип", Builtin::CType),
+    ("си_структура", Builtin::CStruct),
+    ("си_значение", Builtin::CValue),
+    ("си_массив", Builtin::CArray),
+    ("си_поле", Builtin::CField),
+    ("си_элемент", Builtin::CElement),
     ("abs", Builtin::Abs),
     ("абс", Builtin::Abs),
     ("тип_корт", Builtin::Ttuple),
@@ -334,13 +341,15 @@ impl BcGen {
                         for argument in arguments {
                             instrs.extend(self.emit_expr(argument));
                         }
-                        // Only `Lread`/`Lwrite` pack their argument
-                        // count (and flags) into `n` they emitted separately in
-                        // `emit_statement`. Every other builtin emits no payload
-                        // `n` must stay 0.
+                        // Native binding validates its arity at runtime. The
+                        // other expression builtins have no encoded payload.
                         instrs.push(Instruction::CALLBUILTIN {
                             name: builtin,
-                            n: 0,
+                            n: if builtin.is_foreign() {
+                                arguments.len() as i32
+                            } else {
+                                0
+                            },
                         });
                         return instrs;
                     }
@@ -894,10 +903,13 @@ impl BcGen {
                         for arg in arguments {
                             instrs.extend(self.emit_expr(arg));
                         }
-                        // A builtin procedure call: no payload for non IO builtins.
                         instrs.push(Instruction::CALLBUILTIN {
                             name: builtin,
-                            n: 0,
+                            n: if builtin.is_foreign() {
+                                arguments.len() as i32
+                            } else {
+                                0
+                            },
                         });
                     } else if self.call_targets.contains_key(name) {
                         for arg in arguments {

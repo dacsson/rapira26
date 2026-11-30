@@ -10,15 +10,22 @@ WASI_TARGET ?= wasm32-wasip1
 WASI_SYSROOT ?=
 WASM_BUILD_DIR = build-wasm
 WASM_LIB_DIR = lib-wasm
-SRCS = core.c text.c tuple.c callable.c arithmetic.c builtins.c io.c variant.c
+SRCS = core.c text.c tuple.c callable.c arithmetic.c builtins.c io.c variant.c native.c native_libm.c
 OBJS = $(SRCS:%.c=$(BUILD_DIR)/%.o)
 WASM_OBJS = $(SRCS:%.c=$(WASM_BUILD_DIR)/%.o)
-HEADERS = rapobject.h runtime.h runtime_internal.h rapvalue.h
+HEADERS = rapobject.h runtime.h runtime_internal.h rapvalue.h native.h
 DEFAULT_CFLAGS = "-Lraperr/target/release -Lraperr -Iraperr/include"
 CFLAGS = -fPIC -O3
 WASM_CFLAGS = -O3
 
 all: $(LIB_DIR)/librapruntime.a
+
+.PHONY: test-native
+test-native: $(BUILD_DIR)/test-native
+	./$(BUILD_DIR)/test-native
+
+$(BUILD_DIR)/test-native: tests/native.c $(SRCS) $(HEADERS) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DRAP_TEST_LEAKS tests/native.c $(SRCS) -lm -o $@
 
 $(LIB_DIR)/librapruntime.a: $(OBJS) | $(LIB_DIR)
 	$(AR) rcs $@ $(OBJS)

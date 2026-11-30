@@ -1,0 +1,7 @@
+Noto Sans Regular, unmodified TrueType font.
+Upstream project: https://github.com/notofonts/latin-greek-cyrillic
+Bundled from /usr/share/fonts/noto/NotoSans-Regular.ttf (Noto Sans version 2.015).
+Copied on 2026-11-29. License fetched from the upstream OFL.txt; its
+copyright notice matches the font name-table metadata (Copyright 2022).
+SHA-256: 478c558ea716033cd60c03438f628dfa75694dcf6b5f6d505a2f05fd2b4f3823
+The accompanying LICENSE is the SIL Open Font License 1.1 and its copyright notice.

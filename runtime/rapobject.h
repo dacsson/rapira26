@@ -17,10 +17,18 @@ typedef enum {
   RAP_OBJECT_TAG_TUPLE,
   RAP_OBJECT_TAG_SLICE,
   RAP_OBJECT_TAG_VARIANT, // of user-defined type
+  RAP_OBJECT_TAG_FOREIGN,
 } RAP_ObjectTag;
 
 struct RAP_Tuple;
 struct RAP_Callable;
+struct RAP_NativeFunction;
+
+typedef enum {
+  RAP_CALLABLE_BYTECODE,
+  RAP_CALLABLE_NATIVE,
+  RAP_CALLABLE_FOREIGN,
+} RAP_CallableKind;
 
 // RAP_Object is specifically a heap allocated entity, encoded as a pointer in
 // [RAP_Value]
@@ -37,20 +45,31 @@ typedef struct {
     struct RAP_Callable *callable_val;
     struct RAP_Slice *slice_val;
     struct RAP_Variant *variant_val;
+    struct RAP_Foreign *foreign_val;
   };
 } RAP_Object;
 
 /// Funcs and procs are treated as objects.
 struct RAP_Callable {
-  // Opaque implementation entry. The runtime does not interpret this value;
-  // the VM currently uses it as a bytecode entry offset.
+  RAP_CallableKind kind;
+  // Bytecode entry offset, used only for RAP_CALLABLE_BYTECODE. Native
+  // function pointers stay typed inside the static descriptor below.
   size_t offset_or_ptr;
+  const struct RAP_NativeFunction *native_function;
+  void *foreign_payload;
+  void (*destroy_foreign)(void *);
   uint32_t arity;
 
   // Reserved for lexical captures when lambdas are implemented. Each capture
   // is retained by the callable for its whole lifetime.
   RAP_Value *captures;
   uint32_t capture_count;
+};
+
+// Rust owns the opaque payload; the C reference count controls its lifetime.
+struct RAP_Foreign {
+  void *payload;
+  void (*destroy)(void *);
 };
 
 /// Tuple is a untyped list of objects.

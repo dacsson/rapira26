@@ -239,6 +239,30 @@ All opcodes `0x60`–`0x6f` are unused.
 Opcode `0x72` is unused. The decoder assigns zero to `n` for all built-ins
 other than `Lread` and `Lwrite`.
 
+== Group `0x8_` — Native Binding
+
+#table(
+  columns: (auto, auto, auto, 1fr),
+  table.header([*Opcode*], [*Mnemonic*], [*Operands*], [*Description*]),
+  [`0x80`], [`CALLBUILTIN Native`], [`i32le n`],
+  [Bind a registered C wrapper with `n == 2` (module, symbol), or a direct libffi
+   callable with `n == 4` (library, symbol, argument-type tuple, result type).
+   Names and type objects are resolved at runtime; RBC contains no native addresses.],
+  [`0x81`], [`CALLBUILTIN CType`], [`i32le n`], [Create a scalar C type; requires `n == 1`.],
+  [`0x82`], [`CALLBUILTIN CStruct`], [`i32le n`], [Declare a named C struct from ordered (name, type) fields; requires `n == 2`.],
+  [`0x83`], [`CALLBUILTIN CValue`], [`i32le n`], [Construct a typed struct from a tuple of field values; requires `n == 2`.],
+  [`0x84`], [`CALLBUILTIN CArray`], [`i32le n`], [Construct an owned contiguous array; requires `n == 2`.],
+  [`0x85`], [`CALLBUILTIN CField`], [`i32le n`], [Read a struct field by name; requires `n == 2`.],
+  [`0x86`], [`CALLBUILTIN CElement`], [`i32le n`], [Read an array element by index; requires `n == 2`.],
+)
+
+`CALLC` invokes bytecode, wrapper, and direct libffi callables. Native calls borrow their
+arguments for the duration of the wrapper, release the caller's operand references,
+and push one owned result. Wrapper errors are returned to the interpreter.
+All instructions in this group always encode the argument count, including zero.
+Their net stack effect is `1 - n`; they require `n` operands. Opcodes `0x81`–`0x86`
+and the four-argument binding require the native `ffi` build feature.
+
 = Summary Table
 
 All defined opcode bytes at a glance. "Operand bytes" is the total number of
@@ -316,4 +340,11 @@ additional bytes the instruction consumes beyond the opcode byte itself.
   [`0x7d`], [`CALLBUILTIN Tint`], [`0`],
   [`0x7e`], [`CALLBUILTIN Tfloat`], [`0`],
   [`0x7f`], [`CALLBUILTIN Tnull`], [`0`],
+  [`0x80`], [`CALLBUILTIN Native`], [`4`],
+  [`0x81`], [`CALLBUILTIN CType`], [`4`],
+  [`0x82`], [`CALLBUILTIN CStruct`], [`4`],
+  [`0x83`], [`CALLBUILTIN CValue`], [`4`],
+  [`0x84`], [`CALLBUILTIN CArray`], [`4`],
+  [`0x85`], [`CALLBUILTIN CField`], [`4`],
+  [`0x86`], [`CALLBUILTIN CElement`], [`4`],
 )

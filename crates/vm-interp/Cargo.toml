@@ -9,10 +9,15 @@ clap = { version = "4.5.55", features = ["derive"] }
 libc = "0.2.186"
 vm-core = { path = "../vm-core" }
 
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+libffi = { version = "5.2", optional = true }
+libloading = { version = "0.8", optional = true }
+
 [build-dependencies]
 bindgen = "0.72.1"
 
 [features]
 default = []
+ffi = ["dep:libffi", "dep:libloading"]
 verbose = []
 runtime_checks = []

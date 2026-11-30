@@ -61,6 +61,33 @@ pub enum Builtin {
     Ttext,
     Tbool,
     Tnull,
+    /// Bind a statically registered C wrapper by module and function names.
+    Native,
+    CType,
+    CStruct,
+    CValue,
+    CArray,
+    CField,
+    CElement,
+}
+
+impl Builtin {
+    pub fn is_foreign(self) -> bool {
+        matches!(
+            self,
+            Self::Native
+                | Self::CType
+                | Self::CStruct
+                | Self::CValue
+                | Self::CArray
+                | Self::CField
+                | Self::CElement
+        )
+    }
+
+    pub fn has_argument_count(self) -> bool {
+        self.is_foreign() || matches!(self, Self::Lread | Self::Lwrite)
+    }
 }
 
 /// A description of the captured variables of a closure.
@@ -315,6 +342,13 @@ impl TryFrom<u8> for Builtin {
             0xd => Ok(Builtin::Tint),
             0xe => Ok(Builtin::Tfloat),
             0xf => Ok(Builtin::Tnull),
+            0x10 => Ok(Builtin::Native),
+            0x11 => Ok(Builtin::CType),
+            0x12 => Ok(Builtin::CStruct),
+            0x13 => Ok(Builtin::CValue),
+            0x14 => Ok(Builtin::CArray),
+            0x15 => Ok(Builtin::CField),
+            0x16 => Ok(Builtin::CElement),
             _ => Err(()),
         }
     }
@@ -403,6 +437,13 @@ impl From<&Builtin> for &i32 {
             Builtin::Tint => &13,
             Builtin::Tfloat => &14,
             Builtin::Tnull => &15,
+            Builtin::Native => &16,
+            Builtin::CType => &17,
+            Builtin::CStruct => &18,
+            Builtin::CValue => &19,
+            Builtin::CArray => &20,
+            Builtin::CField => &21,
+            Builtin::CElement => &22,
         }
     }
 }

@@ -284,6 +284,8 @@ char *RAP_stringify_object(RAP_Value obj) {
   case RAP_OBJECT_TAG_CALLABLE: {
     return strdup("<функция>");
   }
+  case RAP_OBJECT_TAG_FOREIGN:
+    return strdup("<объект C>");
   default: {
     return strdup("<неизвестно>");
   }
@@ -363,11 +365,19 @@ void RAP_free_object(RAP_Object *obj) {
   }
   case RAP_OBJECT_TAG_CALLABLE: {
     struct RAP_Callable *c = obj->callable_val;
+    if (c->destroy_foreign)
+      c->destroy_foreign(c->foreign_payload);
     for (uint32_t i = 0; i < c->capture_count; i++) {
       RAP_dec_ref(c->captures[i]);
     }
     free(c->captures);
     free(c);
+    break;
+  }
+  case RAP_OBJECT_TAG_FOREIGN: {
+    struct RAP_Foreign *foreign = obj->foreign_val;
+    foreign->destroy(foreign->payload);
+    free(foreign);
     break;
   }
   default: {
@@ -395,6 +405,8 @@ const char *RAP_type_to_string(RAP_ObjectTag tag) {
     return "текст";
   case RAP_OBJECT_TAG_CALLABLE:
     return "функция";
+  case RAP_OBJECT_TAG_FOREIGN:
+    return "объект C";
   case RAP_OBJECT_TAG_NULL:
     return "null";
   default:

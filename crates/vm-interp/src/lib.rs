@@ -10,6 +10,9 @@
 pub mod interpreter;
 pub mod object;
 
+#[cfg(all(feature = "ffi", not(target_family = "wasm")))]
+mod foreign;
+
 #[cfg(test)]
 mod interp_tests;
 

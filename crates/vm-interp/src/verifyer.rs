@@ -659,6 +659,7 @@ impl StackEffect for Instruction {
             Instruction::LINE { .. } => 0,
             Instruction::CALL { offset, n } => -(*n as isize) + 1, // we dont count temporary pushes (ret_ip)
             Instruction::CALLBUILTIN { name, n } => match name {
+                Builtin::Native | Builtin::CType | Builtin::CStruct | Builtin::CValue | Builtin::CArray | Builtin::CField | Builtin::CElement => 1 - *n as isize,
                 Builtin::Barray => 1 - *n as isize,
                 Builtin::Llength => 0,
                 Builtin::Lread => 1,
@@ -696,6 +697,7 @@ impl StackEffect for Instruction {
             Instruction::LINE { .. } => 0,
             Instruction::CALL { offset, n } => *n as usize,
             Instruction::CALLBUILTIN { name, n } => match name {
+                Builtin::Native | Builtin::CType | Builtin::CStruct | Builtin::CValue | Builtin::CArray | Builtin::CField | Builtin::CElement => *n as usize,
                 Builtin::Barray => *n as usize,
                 Builtin::Llength => 1,
                 Builtin::Lread => 0,
