@@ -63,11 +63,19 @@ pub enum Builtin {
     Tnull,
     /// Bind a C symbol using explicit argument and result types through libffi.
     Native,
+    /// Look up a scalar C type descriptor by name
     CType,
+    /// Declare a named C struct layout
     CStruct,
+    /// Construct an owned C struct value
     CValue,
+    /// Construct an owned contiguous C array
     CArray,
+    /// Read a C struct field
+    //
+    // Nested structs and pointers retain storage
     CField,
+    /// Read a checked C array element
     CElement,
 }
 
@@ -85,6 +93,7 @@ impl Builtin {
         )
     }
 
+    /// Whether the bytecode carries an i32 payload, even when its value is zero
     pub fn has_argument_count(self) -> bool {
         self.is_foreign() || matches!(self, Self::Lread | Self::Lwrite)
     }

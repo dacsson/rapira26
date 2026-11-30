@@ -38,7 +38,7 @@ uint32_t RAP_get_callable_arity(RAP_Value callable) {
 }
 
 RAP_Value RAP_create_foreign_callable(uint32_t arity, void *payload,
-                                      void (*destroy)(void *)) {
+                                     void (*destroy)(void *)) {
   RAP_Value value = RAP_create_callable_obj(0, arity, NULL, 0);
   struct RAP_Callable *callable = RAP_GET_CALLABLE_VAL(value);
   callable->kind = RAP_CALLABLE_FOREIGN;

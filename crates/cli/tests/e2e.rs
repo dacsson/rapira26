@@ -349,19 +349,8 @@ fn e2e_13_native_libm() {
 
 #[cfg(all(feature = "ffi", target_os = "linux"))]
 #[test]
-#[ignore = "requires raylib and a desktop display; closes automatically after 12 frames"]
-fn e2e_14_raylib_text() {
-    if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
-        eprintln!("SKIP raylib example: no desktop display available");
-        return;
-    }
-    assert_rap_output("14_raylib_text.rap");
-}
-
-#[cfg(all(feature = "ffi", target_os = "linux"))]
-#[test]
-fn e2e_15_c_buffers() {
-    assert_rap_output("15_c_buffers.рап");
+fn e2e_14_c_buffers() {
+    assert_rap_output("14_c_buffers.рап");
 }
 
 #[test]
