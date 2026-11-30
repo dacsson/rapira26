@@ -7,9 +7,10 @@
 //!   `\ => (empty line)` — an empty line is expected
 //!   `\ => (empty string)` — same as empty line
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use compiler_core::codegen::bcgen::BcGen;
 use compiler_core::codegen::run_codegen;
@@ -69,26 +70,35 @@ fn run_rap_file(rap_path: &Path) -> Result<String, String> {
     let temp_source = temp_dir.join(filename);
     std::fs::copy(rap_path, &temp_source).map_err(|e| format!("copy: {e}"))?;
 
-    // set std path explicitely
-    unsafe {
-        std::env::set_var(
-            "RAPIRA_STD",
-            format!("{}/../../std/", env!("CARGO_MANIFEST_DIR")),
-        );
-
-        println!("std path: {}", std::env::var("RAPIRA_STD").unwrap())
-    };
+    let project_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
 
     let binary = env!("CARGO_BIN_EXE_рапик");
     let stdin_input = parse_stdin_input(&source);
 
     let mut child = Command::new(binary)
+        .current_dir(&project_root)
+        .arg("--путь-стд")
+        .arg(project_root.join("std"))
+        .arg("--путь-модулей")
+        .arg(project_root.join("examples"))
         .arg(&temp_source)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("spawn рапик: {e}"))?;
+
+    // Drain both pipes while polling so output cannot block the child.
+    let mut stdout = child.stdout.take().unwrap();
+    let stdout_reader = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        stdout.read_to_end(&mut bytes).map(|_| bytes)
+    });
+    let mut stderr = child.stderr.take().unwrap();
+    let stderr_reader = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        stderr.read_to_end(&mut bytes).map(|_| bytes)
+    });
 
     if !stdin_input.is_empty() {
         child
@@ -100,22 +110,49 @@ fn run_rap_file(rap_path: &Path) -> Result<String, String> {
     }
     drop(child.stdin.take());
 
-    let output = child.wait_with_output().map_err(|e| format!("wait: {e}"))?;
+    let start = Instant::now();
+    let mut timed_out = false;
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|e| format!("wait: {e}"))? {
+            break status;
+        }
+        if start.elapsed() >= Duration::from_secs(20) {
+            timed_out = true;
+            child.kill().map_err(|e| format!("kill: {e}"))?;
+            break child.wait().map_err(|e| format!("wait: {e}"))?;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let stdout = stdout_reader
+        .join()
+        .unwrap()
+        .map_err(|e| format!("stdout: {e}"))?;
+    let stderr = stderr_reader
+        .join()
+        .unwrap()
+        .map_err(|e| format!("stderr: {e}"))?;
 
     // Clean up generated .rbc file
     let rbc_path = temp_source.with_extension("rbc");
     let _ = std::fs::remove_file(&rbc_path);
 
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let stdout = String::from_utf8_lossy(&output.stdout);
+    if timed_out {
+        return Err(format!(
+            "рапик timed out after 20 seconds:\nstderr: {}\nstdout: {}",
+            String::from_utf8_lossy(&stderr),
+            String::from_utf8_lossy(&stdout)
+        ));
+    }
+    if !status.success() {
+        let stderr = String::from_utf8_lossy(&stderr);
+        let stdout = String::from_utf8_lossy(&stdout);
         return Err(format!(
             "рапик failed (exit {}):\nstderr: {stderr}\nstdout: {stdout}",
-            output.status.code().unwrap_or(-1),
+            status.code().unwrap_or(-1),
         ));
     }
 
-    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+    Ok(String::from_utf8_lossy(&stdout).to_string())
 }
 
 /// Run a test for a given .rap file: compile, execute, compare output.
@@ -249,12 +286,6 @@ fn e2e_01_output_and_literals() {
     assert_rap_output("01_output_and_literals.rap");
 }
 
-#[cfg(all(feature = "ffi", target_os = "linux"))]
-#[test]
-fn e2e_13_native_libm() {
-    assert_rap_output("13_native_libm.rap");
-}
-
 #[test]
 fn e2e_02_arithmetic() {
     assert_rap_output("02_arithmetic.rap");
@@ -303,6 +334,34 @@ fn e2e_10_input() {
 #[test]
 fn e2e_11_user_types() {
     assert_rap_output("11_user_types.rap");
+}
+
+#[test]
+fn e2e_12_first_class_functions() {
+    assert_rap_output("12_first_class_functions.rap");
+}
+
+#[cfg(all(feature = "ffi", target_os = "linux"))]
+#[test]
+fn e2e_13_native_libm() {
+    assert_rap_output("13_native_libm.rap");
+}
+
+#[cfg(all(feature = "ffi", target_os = "linux"))]
+#[test]
+#[ignore = "requires raylib and a desktop display; closes automatically after 12 frames"]
+fn e2e_14_raylib_text() {
+    if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
+        eprintln!("SKIP raylib example: no desktop display available");
+        return;
+    }
+    assert_rap_output("14_raylib_text.rap");
+}
+
+#[cfg(all(feature = "ffi", target_os = "linux"))]
+#[test]
+fn e2e_15_c_buffers() {
+    assert_rap_output("15_c_buffers.рап");
 }
 
 #[test]
