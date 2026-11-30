@@ -13,7 +13,7 @@ use std::{
     path::PathBuf,
 };
 
-use crate::ast::{FunctionDefinition, Spannable, Statement, TypeDefinition};
+use crate::ast::{FunctionDefinition, LValue, Spannable, Statement, TypeDefinition};
 
 /// A map of imported module names to the names of their exported definitions
 type ImportInfo = BTreeMap<String, Vec<String>>;
@@ -54,9 +54,10 @@ pub struct Module {
     pub imports_info: ImportInfo,
     pub imported_functions: Vec<Rc<Spannable<FunctionDefinition>>>,
     pub imported_types: Vec<Rc<Spannable<TypeDefinition>>>,
+    pub imported_globals: Vec<String>,
     /// Imported name to the module that defines it
     ///
-    /// RBC code generation uses this map to turn an unqualified source call into a qualified label.
+    /// RBC code generation uses this map to resolve function labels and shared global slots.
     pub resolved_imports: HashMap<String, ModuleName>,
 }
 
@@ -71,6 +72,7 @@ impl Module {
             imports_info: BTreeMap::new(),
             imported_functions: Vec::new(),
             imported_types: Vec::new(),
+            imported_globals: Vec::new(),
             resolved_imports: HashMap::new(),
         }
     }
@@ -111,6 +113,19 @@ impl Module {
 
     pub fn find_type(&self, name: &str) -> Option<&Spannable<TypeDefinition>> {
         self.types.iter().find(|t| t.node.name == name)
+    }
+
+    pub fn declares_global(&self, name: &str) -> bool {
+        self.toplevel.iter().any(|statement| {
+            matches!(&statement.node, Statement::Declaration { target, .. }
+                if matches!(&target.node, LValue::Name(declared) if declared == name))
+        })
+    }
+
+    fn defines_name(&self, name: &str) -> bool {
+        self.find_function(name).is_some()
+            || self.find_type(name).is_some()
+            || self.declares_global(name)
     }
 
     pub fn add_imported_type(&mut self, type_def: Rc<Spannable<TypeDefinition>>) {
@@ -206,12 +221,15 @@ pub fn build_dependency_graph(
             let imported_module_name = imported_module.name.clone();
             let mut resolved_functions = Vec::new();
             let mut resolved_types = Vec::new();
+            let mut resolved_globals = Vec::new();
 
             for import_def_name in &import_module_deps {
                 if let Some(imported_func) = imported_module.find_function(import_def_name) {
                     resolved_functions.push(Rc::new(imported_func.clone()));
                 } else if let Some(imported_type) = imported_module.find_type(import_def_name) {
                     resolved_types.push(Rc::new(imported_type.clone()));
+                } else if imported_module.declares_global(import_def_name) {
+                    resolved_globals.push(import_def_name.clone());
                 } else {
                     return Err(DependencyError::DefinitionNotFound {
                         module: import_mod_name.clone(),
@@ -226,7 +244,7 @@ pub fn build_dependency_graph(
             let importing_module = graph.node_weight_mut(node_idx).unwrap();
             for imported_func in resolved_functions {
                 let name = imported_func.node.name.as_ref().unwrap().clone();
-                if importing_module.find_function(&name).is_some()
+                if importing_module.defines_name(&name)
                     || importing_module.resolved_imports.contains_key(&name)
                 {
                     return Err(DependencyError::DuplicateDefinition(name));
@@ -238,7 +256,7 @@ pub fn build_dependency_graph(
             }
             for imported_type in resolved_types {
                 let name = imported_type.node.name.clone();
-                if importing_module.find_type(&name).is_some()
+                if importing_module.defines_name(&name)
                     || importing_module.resolved_imports.contains_key(&name)
                 {
                     return Err(DependencyError::DuplicateDefinition(name));
@@ -247,6 +265,17 @@ pub fn build_dependency_graph(
                     .resolved_imports
                     .insert(name, imported_module_name.clone());
                 importing_module.add_imported_type(imported_type);
+            }
+            for name in resolved_globals {
+                if importing_module.defines_name(&name)
+                    || importing_module.resolved_imports.contains_key(&name)
+                {
+                    return Err(DependencyError::DuplicateDefinition(name));
+                }
+                importing_module
+                    .resolved_imports
+                    .insert(name.clone(), imported_module_name.clone());
+                importing_module.imported_globals.push(name);
             }
         }
     }

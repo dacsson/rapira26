@@ -142,6 +142,8 @@ pub struct BcGen {
     bytefile: Bytefile,
     env: Env,
     current_module: String,
+    /// Each imported value aliases its defining module's global slot.
+    module_globals: HashMap<String, HashMap<String, i32>>,
     // Func name -> (Label, arity)
     call_targets: HashMap<String, (String, usize)>,
     variant_constructors: HashMap<String, VariantInfo>,
@@ -159,6 +161,7 @@ impl BcGen {
         Self {
             bytefile: Bytefile::new(),
             current_module: String::new(),
+            module_globals: HashMap::new(),
             call_targets: HashMap::new(),
             variant_constructors: HashMap::new(),
             field_indices: HashMap::new(),
@@ -199,6 +202,12 @@ impl BcGen {
         self.env.local_counter = 0;
         self.env.arg_counter = 0;
         self.env.context = Context::Global;
+
+        for name in &module.imported_globals {
+            let defining_module = &module.resolved_imports[name];
+            let index = self.module_globals[defining_module.get()][name];
+            self.env.globals.insert(name.clone(), index);
+        }
 
         for function in &module.functions {
             let name = function.node.name.as_ref().unwrap();
@@ -1114,6 +1123,7 @@ impl BcGen {
 
         self.bytefile = Bytefile::new();
         self.env.global_counter = 0;
+        self.module_globals.clear();
         self.variant_constructors.clear();
         self.field_indices.clear();
         let mut module_map = ModuleMap::new();
@@ -1134,6 +1144,8 @@ impl BcGen {
             let init_label = Self::qualified_label(module.name.get(), "<init>");
             init_labels.push(init_label);
             instrs.extend(self.emit_top_level_def(&module.toplevel));
+            self.module_globals
+                .insert(self.current_module.clone(), self.env.globals.clone());
 
             for function in &module.functions {
                 let name = function.node.name.as_ref().unwrap();
