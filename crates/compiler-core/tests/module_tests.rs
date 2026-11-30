@@ -69,3 +69,58 @@ fn rejects_circular_imports() {
     let error = build_dependency_graph(vec![first, second]).unwrap_err();
     assert_eq!(error, DependencyError::CyclicDependency);
 }
+
+#[test]
+fn resolves_top_level_values() {
+    let base = parse_module("/project/base.рап", "число := 42\n");
+    let main = parse_module(
+        "/project/main.рап",
+        "подкл \"base\" (число)\nвывод: число\n",
+    );
+    let (_, modules) = build_dependency_graph(vec![main, base]).unwrap();
+    assert_eq!(modules[1].imported_globals, ["число"]);
+    assert_eq!(modules[1].resolved_imports["число"].get(), "base");
+}
+
+#[test]
+fn rejects_value_imports_conflicting_with_local_definitions() {
+    for declaration in [
+        "число := 0\n",
+        "функ число()\n  возврат 0\n",
+        "тип число\n  Значение\n",
+    ] {
+        let base = parse_module("/project/base.рап", "число := 42\n");
+        let main = parse_module(
+            "/project/main.рап",
+            &format!("подкл \"base\" (число)\n{declaration}"),
+        );
+        assert_eq!(
+            build_dependency_graph(vec![main, base]).unwrap_err(),
+            DependencyError::DuplicateDefinition("число".into())
+        );
+    }
+}
+
+#[test]
+fn rejects_value_imports_with_the_same_name_from_two_modules() {
+    let first = parse_module("/project/first.рап", "число := 1\n");
+    let second = parse_module("/project/second.рап", "число := 2\n");
+    let main = parse_module(
+        "/project/main.рап",
+        "подкл \"first\" (число)\nподкл \"second\" (число)\n",
+    );
+    assert_eq!(
+        build_dependency_graph(vec![main, first, second]).unwrap_err(),
+        DependencyError::DuplicateDefinition("число".into())
+    );
+}
+
+#[test]
+fn does_not_export_function_local_values() {
+    let base = parse_module("/project/base.рап", "функ создать()\n  число := 42\n");
+    let main = parse_module("/project/main.рап", "подкл \"base\" (число)\n");
+    assert!(matches!(
+        build_dependency_graph(vec![main, base]),
+        Err(DependencyError::DefinitionNotFound { .. })
+    ));
+}
