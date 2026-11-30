@@ -6,8 +6,9 @@ Rapira26 can call fixed-signature functions from shared libraries through
 libffi, including functions that accept or return ordinary nested C structs
 by value. Explicit type descriptors, contiguous arrays, UTF-8 text arguments,
 and opaque pointer values are implemented. The raylib demo exercises these
-features with a Cyrillic font. Registered C wrappers remain available through
-the two-argument form of `подкл_си`.
+features with a Cyrillic font. C interop is enabled by default in native builds
+and uses the four-argument form of `подкл_си`. The former registered-wrapper
+API and two-argument binding have been removed.
 
 The next priorities are resource ownership, returned strings, and practical
 pointer and buffer operations. Header import should follow these foundations:
@@ -146,7 +147,8 @@ library lifetime, and pointer ownership rules as other foreign data.
 
 ### 11 Platforms beyond Linux desktop
 
-Direct FFI has been validated on Linux desktop and requires `--features ffi`.
+Direct FFI has been validated on Linux desktop and is enabled by default.
+Native builds can explicitly disable it with `--no-default-features`.
 Windows and macOS are unvalidated; discovery of the right library, ABI details,
 graphics thread requirements, and integration tests still need platform work.
 
@@ -169,13 +171,14 @@ matches the actual library symbol or that an arbitrary C function obeys the
 declared memory contract. Native code executes in the VM process; neither
 libffi nor these checks provide isolation from invalid native memory accesses.
 
-Custom C wrappers remain the practical workaround for unsupported signatures,
-complex conversions, and library-specific ownership. A wrapper can return
-ordinary Rapira values instead of exposing a native representation directly.
+For unsupported signatures, complex conversions, and library-specific
+ownership, write a C-compatible helper in an ordinary shared library and bind
+it through libffi. Such a helper accepts and returns C values; it does not
+register Rapira extensions or use a Rapira-specific wrapper ABI.
 
 Implementation references:
 
 - [Foreign types and calls](../crates/vm-interp/src/foreign.rs)
-- [C wrapper SDK](../runtime/native.h)
+- [Internal foreign-value runtime bridge](../runtime/foreign.h)
 - [Usage and raylib demo](../README.md)
 - [FFI integration tests](../crates/cli/tests/ffi.rs)

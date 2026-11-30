@@ -245,8 +245,8 @@ other than `Lread` and `Lwrite`.
   columns: (auto, auto, auto, 1fr),
   table.header([*Opcode*], [*Mnemonic*], [*Operands*], [*Description*]),
   [`0x80`], [`CALLBUILTIN Native`], [`i32le n`],
-  [Bind a registered C wrapper with `n == 2` (module, symbol), or a direct libffi
-   callable with `n == 4` (library, symbol, argument-type tuple, result type).
+  [Bind a direct libffi callable with `n == 4` (library, symbol, argument-type
+   tuple, result type). Any other argument count is an interpreter error.
    Names and type objects are resolved at runtime; RBC contains no native addresses.],
   [`0x81`], [`CALLBUILTIN CType`], [`i32le n`], [Create a scalar C type; requires `n == 1`.],
   [`0x82`], [`CALLBUILTIN CStruct`], [`i32le n`], [Declare a named C struct from ordered (name, type) fields; requires `n == 2`.],
@@ -256,12 +256,12 @@ other than `Lread` and `Lwrite`.
   [`0x86`], [`CALLBUILTIN CElement`], [`i32le n`], [Read an array element by index; requires `n == 2`.],
 )
 
-`CALLC` invokes bytecode, wrapper, and direct libffi callables. Native calls borrow their
-arguments for the duration of the wrapper, release the caller's operand references,
-and push one owned result. Wrapper errors are returned to the interpreter.
+`CALLC` invokes bytecode and direct libffi callables. Foreign calls borrow their
+arguments for the duration of the call, release the caller's operand references,
+and push one owned result. Binding and conversion errors are returned to the interpreter.
 All instructions in this group always encode the argument count, including zero.
 Their net stack effect is `1 - n`; they require `n` operands. Opcodes `0x81`–`0x86`
-and the four-argument binding require the native `ffi` build feature.
+and the binding operation require the native `ffi` build feature.
 
 = Summary Table
 

@@ -187,7 +187,7 @@ fn text(value: Object) -> Result<String> {
     let mut pointer = std::ptr::null_mut();
     let mut length = 0;
     let mut error = [0 as c_char; 512];
-    let status = unsafe {
+    let success = unsafe {
         RAP_copy_text_utf8(
             value.raw(),
             &mut pointer,
@@ -196,13 +196,13 @@ fn text(value: Object) -> Result<String> {
             error.len(),
         )
     };
-    if status != RAP_NATIVE_OK as RAP_Status {
+    if !success {
         return Err(unsafe { CStr::from_ptr(error.as_ptr()) }
             .to_string_lossy()
             .into_owned());
     }
     let bytes = unsafe { std::slice::from_raw_parts(pointer.cast::<u8>(), length) }.to_vec();
-    unsafe { RAP_native_free_utf8(pointer) };
+    unsafe { RAP_free_text_utf8(pointer) };
     String::from_utf8(bytes).map_err(|_| "Некорректный UTF-8".into())
 }
 fn integer(value: Object) -> Result<i64> {
@@ -587,7 +587,7 @@ impl ForeignState {
     }
 }
 
-/// Returns None for a bytecode or registered-wrapper callable.
+/// Returns None for a bytecode callable.
 pub(crate) fn call(callable: Object, arguments: &[Object]) -> Option<Result<Object>> {
     let payload = unsafe { RAP_foreign_callable_payload(callable.raw()) };
     if payload.is_null() {

@@ -379,27 +379,6 @@ impl Interpreter {
             self.push_owned(result.map_err(InterpreterError::NativeError)?)?;
             become self.dispatch()
         }
-        if unsafe { crate::RAP_is_native_callable(callable.raw()) } {
-            // No VM frame is needed for C wrappers. Borrow the argument slice
-            // only during the call; version 1 wrappers cannot reenter the VM.
-            let mut result = 0;
-            let mut error = [0 as c_char; 512];
-            let status = unsafe {
-                crate::RAP_invoke_native(
-                    callable.raw(),
-                    argument_count,
-                    self.operand_stack[callable_index + 1..].as_ptr().cast(),
-                    &mut result,
-                    error.as_mut_ptr(),
-                    error.len(),
-                )
-            };
-            // The wrapper returns an owned result, including when it aliases
-            // an argument. Release the caller's references on both paths.
-            self.release_native_operands(callable_index);
-            self.push_native_result(status, result, &error)?;
-            become self.dispatch()
-        }
         let entry = unsafe { RAP_get_callable_offset_or_ptr(callable.raw()) };
 
         // The callable sits directly below its args so we remove only that
@@ -417,22 +396,6 @@ impl Interpreter {
         for argument in self.operand_stack.drain(start..) {
             Self::dec_ref_if_ptr(argument);
         }
-    }
-
-    fn push_native_result(
-        &mut self,
-        status: crate::RAP_Status,
-        result: crate::RAP_Value,
-        error: &[c_char],
-    ) -> Result<(), InterpreterError> {
-        if status != crate::RAP_NATIVE_OK as crate::RAP_Status {
-            // The C bridge guarantees a NUL-terminated buffer.
-            let message = unsafe { CStr::from_ptr(error.as_ptr()) };
-            return Err(InterpreterError::NativeError(
-                message.to_string_lossy().into_owned(),
-            ));
-        }
-        self.push_owned(Object::new(result))
     }
 
     fn push_owned(&mut self, object: Object) -> Result<(), InterpreterError> {
@@ -684,7 +647,7 @@ impl Interpreter {
     fn eval_foreign_builtin(&mut self, name: Builtin, count: i32) -> Result<(), InterpreterError> {
         if name == Builtin::Native && count != 4 {
             return Err(InterpreterError::NativeError(
-                "подкл_си ожидает два аргумента для обёртки или четыре для прямого вызова".into(),
+                "подкл_си ожидает четыре аргумента: библиотеку, символ, типы аргументов и тип результата".into(),
             ));
         }
         let count = usize::try_from(count).map_err(|_| InterpreterError::StackUnderflow)?;
@@ -695,9 +658,13 @@ impl Interpreter {
             .ok_or(InterpreterError::StackUnderflow)?;
         #[cfg(all(feature = "ffi", not(target_family = "wasm")))]
         let result = self.foreign.builtin(name, &self.operand_stack[start..]);
-        #[cfg(not(all(feature = "ffi", not(target_family = "wasm"))))]
+        #[cfg(all(not(feature = "ffi"), not(target_family = "wasm")))]
+        let result: Result<Object, String> = Err(
+            "Поддержка C отключена в этой сборке; пересоберите с настройками по умолчанию".into(),
+        );
+        #[cfg(target_family = "wasm")]
         let result: Result<Object, String> =
-            Err("Прямые вызовы C требуют сборки с --features ffi на нативной платформе".into());
+            Err("Прямые вызовы C недоступны на платформе Wasm".into());
         self.release_native_operands(start);
         self.push_owned(result.map_err(InterpreterError::NativeError)?)
     }
@@ -716,26 +683,6 @@ impl Interpreter {
         };
 
         match name {
-            Builtin::Native if n == 2 => {
-                let start = self
-                    .operand_stack
-                    .len()
-                    .checked_sub(2)
-                    .ok_or(InterpreterError::NotEnoughArguments("подкл_си"))?;
-                let mut result = 0;
-                let mut error = [0 as c_char; 512];
-                let status = unsafe {
-                    crate::RAP_bind_native(
-                        self.operand_stack[start].raw(),
-                        self.operand_stack[start + 1].raw(),
-                        &mut result,
-                        error.as_mut_ptr(),
-                        error.len(),
-                    )
-                };
-                self.release_native_operands(start);
-                self.push_native_result(status, result, &error)?;
-            }
             Builtin::Native
             | Builtin::CType
             | Builtin::CStruct

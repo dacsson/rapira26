@@ -10,24 +10,26 @@ WASI_TARGET ?= wasm32-wasip1
 WASI_SYSROOT ?=
 WASM_BUILD_DIR = build-wasm
 WASM_LIB_DIR = lib-wasm
-SRCS = core.c text.c tuple.c callable.c arithmetic.c builtins.c io.c variant.c native.c native_libm.c
+SRCS = core.c text.c tuple.c callable.c arithmetic.c builtins.c io.c variant.c foreign.c
 OBJS = $(SRCS:%.c=$(BUILD_DIR)/%.o)
 WASM_OBJS = $(SRCS:%.c=$(WASM_BUILD_DIR)/%.o)
-HEADERS = rapobject.h runtime.h runtime_internal.h rapvalue.h native.h
+HEADERS = rapobject.h runtime.h runtime_internal.h rapvalue.h foreign.h
 DEFAULT_CFLAGS = "-Lraperr/target/release -Lraperr -Iraperr/include"
 CFLAGS = -fPIC -O3
 WASM_CFLAGS = -O3
 
 all: $(LIB_DIR)/librapruntime.a
 
-.PHONY: test-native
-test-native: $(BUILD_DIR)/test-native
-	./$(BUILD_DIR)/test-native
+.PHONY: test-foreign
+test-foreign: $(BUILD_DIR)/test-foreign
+	./$(BUILD_DIR)/test-foreign
 
-$(BUILD_DIR)/test-native: tests/native.c $(SRCS) $(HEADERS) | $(BUILD_DIR)
-	$(CC) $(CFLAGS) -DRAP_TEST_LEAKS tests/native.c $(SRCS) -lm -o $@
+$(BUILD_DIR)/test-foreign: tests/foreign.c $(SRCS) $(HEADERS) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DRAP_TEST_LEAKS tests/foreign.c $(SRCS) -lm -o $@
 
-$(LIB_DIR)/librapruntime.a: $(OBJS) | $(LIB_DIR)
+# Recreate the archive so removed source files cannot leave obsolete members.
+$(LIB_DIR)/librapruntime.a: $(OBJS) Makefile | $(LIB_DIR)
+	$(RM) $@
 	$(AR) rcs $@ $(OBJS)
 
 $(BUILD_DIR)/%.o: %.c $(HEADERS) | $(BUILD_DIR)
@@ -43,7 +45,8 @@ $(LIB_DIR):
 # headers make uintptr_t 32-bit, selecting the 30-bit SMI layout.
 wasm: $(WASM_LIB_DIR)/librapruntime.a
 
-$(WASM_LIB_DIR)/librapruntime.a: $(WASM_OBJS) | $(WASM_LIB_DIR)
+$(WASM_LIB_DIR)/librapruntime.a: $(WASM_OBJS) Makefile | $(WASM_LIB_DIR)
+	$(RM) $@
 	$(WASI_AR) rcs $@ $(WASM_OBJS)
 
 $(WASM_BUILD_DIR)/%.o: %.c $(HEADERS) | $(WASM_BUILD_DIR)

@@ -17,7 +17,7 @@ libloading = { version = "0.8", optional = true }
 bindgen = "0.72.1"
 
 [features]
-default = []
+default = ["ffi"]
 ffi = ["dep:libffi", "dep:libloading"]
 verbose = []
 runtime_checks = []

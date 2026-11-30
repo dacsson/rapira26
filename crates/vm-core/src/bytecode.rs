@@ -61,7 +61,7 @@ pub enum Builtin {
     Ttext,
     Tbool,
     Tnull,
-    /// Bind a statically registered C wrapper by module and function names.
+    /// Bind a C symbol using explicit argument and result types through libffi.
     Native,
     CType,
     CStruct,
