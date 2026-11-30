@@ -249,6 +249,7 @@ fn e2e_01_output_and_literals() {
     assert_rap_output("01_output_and_literals.rap");
 }
 
+#[cfg(all(feature = "ffi", target_os = "linux"))]
 #[test]
 fn e2e_13_native_libm() {
     assert_rap_output("13_native_libm.rap");

@@ -16,7 +16,7 @@ fn main() {
     println!("cargo:rerun-if-changed={runtime_library}");
 
     println!("cargo:rustc-link-lib=rapruntime");
-    // libm supplies the demo extension and the runtime's numeric operations.
+    // The runtime uses libm for numeric operations.
     if env::var("CARGO_CFG_TARGET_FAMILY").as_deref() == Ok("unix") || is_wasi {
         println!("cargo:rustc-link-lib=m");
     }
@@ -33,7 +33,6 @@ fn main() {
         .allowlist_type("RAP_Value")
         .allowlist_type("RAP_Object")
         .allowlist_var("RAP_TAG_MASK")
-        .allowlist_var("RAP_NATIVE_.*")
         .allowlist_function("RAP_.*")
         // FIXME: for some reason when i directly use WASI as a target
         // the bindings for functions are not generated, so we use this workaround

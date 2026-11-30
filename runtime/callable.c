@@ -10,7 +10,6 @@ RAP_Value RAP_create_callable_obj(size_t offset_or_ptr, uint32_t arity,
   obj->callable_val = malloc(sizeof(struct RAP_Callable));
   obj->refcount = 1;
   obj->callable_val->kind = RAP_CALLABLE_BYTECODE;
-  obj->callable_val->native_function = NULL;
   obj->callable_val->foreign_payload = NULL;
   obj->callable_val->destroy_foreign = NULL;
   obj->callable_val->offset_or_ptr = offset_or_ptr;

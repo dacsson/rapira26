@@ -22,11 +22,9 @@ typedef enum {
 
 struct RAP_Tuple;
 struct RAP_Callable;
-struct RAP_NativeFunction;
 
 typedef enum {
   RAP_CALLABLE_BYTECODE,
-  RAP_CALLABLE_NATIVE,
   RAP_CALLABLE_FOREIGN,
 } RAP_CallableKind;
 
@@ -52,10 +50,9 @@ typedef struct {
 /// Funcs and procs are treated as objects.
 struct RAP_Callable {
   RAP_CallableKind kind;
-  // Bytecode entry offset, used only for RAP_CALLABLE_BYTECODE. Native
-  // function pointers stay typed inside the static descriptor below.
+  // Bytecode entry offset, used only for RAP_CALLABLE_BYTECODE.
+  // Libffi callables use the opaque Rust-owned payload below.
   size_t offset_or_ptr;
-  const struct RAP_NativeFunction *native_function;
   void *foreign_payload;
   void (*destroy_foreign)(void *);
   uint32_t arity;
