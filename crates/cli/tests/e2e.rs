@@ -250,6 +250,11 @@ fn e2e_01_output_and_literals() {
 }
 
 #[test]
+fn e2e_13_native_libm() {
+    assert_rap_output("13_native_libm.rap");
+}
+
+#[test]
 fn e2e_02_arithmetic() {
     assert_rap_output("02_arithmetic.rap");
 }

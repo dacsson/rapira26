@@ -211,6 +211,10 @@ impl Decoder {
                 value: self.next::<u8>()? != 0,
             }),
             (0x70, 0x6) => Ok(Instruction::NULL),
+            (0x80, 0x0..=0x6) => Ok(Instruction::CALLBUILTIN {
+                name: Builtin::try_from(byte - 0x70).map_err(|_| DecoderError::from(byte))?,
+                n: self.next::<i32>()?,
+            }),
             _ => Err(DecoderError::InvalidOpcode(byte)),
         }
     }
@@ -369,13 +373,10 @@ impl Decoder {
             }
             Instruction::CALLBUILTIN { n, name } => {
                 let name_: &i32 = name.into();
-                buf.push(0x70 | (*name_ as u8));
+                buf.push(0x70 + (*name_ as u8));
 
-                // NOTE: not all builtins need to push n,
-                // however some use this as arg count as well as
-                // pack their flags into the lower bits of the opcode
-                // like `Builtin::Lread` or `Builtin::Lwrite`
-                if *n != 0 {
+                // Payload presence depends on the builtin, even when n is zero.
+                if name.has_argument_count() {
                     buf.extend(&n.to_le_bytes());
                 }
             }
@@ -390,5 +391,41 @@ impl Decoder {
         }
 
         Ok(buf)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_binding_round_trips_including_zero_and_invalid_counts() {
+        for (index, builtin) in [
+            Builtin::Native,
+            Builtin::CType,
+            Builtin::CStruct,
+            Builtin::CValue,
+            Builtin::CArray,
+            Builtin::CField,
+            Builtin::CElement,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for argument_count in [0, 1, 2, 3, 4, -1] {
+                let instruction = Instruction::CALLBUILTIN {
+                    name: builtin,
+                    n: argument_count,
+                };
+                let mut bytefile = Bytefile::new();
+                bytefile.code_section = Decoder::encode(&instruction).unwrap();
+                assert_eq!(bytefile.code_section.len(), 5);
+                let mut decoder = Decoder::new(bytefile);
+                let opcode = decoder.next::<u8>().unwrap();
+                assert_eq!(opcode, 0x80 + index as u8);
+                assert_eq!(decoder.decode(opcode).unwrap(), instruction);
+                assert_eq!(decoder.ip, 5);
+            }
+        }
     }
 }

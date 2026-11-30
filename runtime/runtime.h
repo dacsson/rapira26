@@ -3,6 +3,7 @@
 
 #include "rapobject.h"
 #include "rapvalue.h"
+#include "native.h"
 
 // CONSTRUCTORS
 

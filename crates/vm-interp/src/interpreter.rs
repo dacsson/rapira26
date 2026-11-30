@@ -156,6 +156,11 @@ const fn build_dispatch_indices() -> [u8; 256] {
     table[0x74] = 11;
     table[0x75] = 23;
     table[0x76] = 27;
+    let mut foreign_opcode = 0x80;
+    while foreign_opcode <= 0x86 {
+        table[foreign_opcode] = 11;
+        foreign_opcode += 1;
+    }
     let mut opcode = 0x77;
     while opcode <= 0x7f {
         table[opcode] = 11;
@@ -178,6 +183,8 @@ pub struct Interpreter {
     /// Globals length
     global_areas_size: usize,
     variant_schemas: Vec<RuntimeVariantSchema>,
+    #[cfg(all(feature = "ffi", not(target_family = "wasm")))]
+    foreign: crate::foreign::ForeignState,
 }
 
 struct RuntimeVariantSchema {
@@ -237,6 +244,8 @@ impl Interpreter {
             current_opcode: 0,
             global_areas_size,
             variant_schemas,
+            #[cfg(all(feature = "ffi", not(target_family = "wasm")))]
+            foreign: crate::foreign::ForeignState::default(),
         }
     }
 
@@ -362,6 +371,35 @@ impl Interpreter {
                 actual: argument_count,
             });
         }
+        #[cfg(all(feature = "ffi", not(target_family = "wasm")))]
+        if let Some(result) =
+            crate::foreign::call(callable, &self.operand_stack[callable_index + 1..])
+        {
+            self.release_native_operands(callable_index);
+            self.push_owned(result.map_err(InterpreterError::NativeError)?)?;
+            become self.dispatch()
+        }
+        if unsafe { crate::RAP_is_native_callable(callable.raw()) } {
+            // No VM frame is needed for C wrappers. Borrow the argument slice
+            // only during the call; version 1 wrappers cannot reenter the VM.
+            let mut result = 0;
+            let mut error = [0 as c_char; 512];
+            let status = unsafe {
+                crate::RAP_invoke_native(
+                    callable.raw(),
+                    argument_count,
+                    self.operand_stack[callable_index + 1..].as_ptr().cast(),
+                    &mut result,
+                    error.as_mut_ptr(),
+                    error.len(),
+                )
+            };
+            // The wrapper returns an owned result, including when it aliases
+            // an argument. Release the caller's references on both paths.
+            self.release_native_operands(callable_index);
+            self.push_native_result(status, result, &error)?;
+            become self.dispatch()
+        }
         let entry = unsafe { RAP_get_callable_offset_or_ptr(callable.raw()) };
 
         // The callable sits directly below its args so we remove only that
@@ -373,6 +411,36 @@ impl Interpreter {
         self.decoder.ip = entry;
 
         become self.dispatch()
+    }
+
+    fn release_native_operands(&mut self, start: usize) {
+        for argument in self.operand_stack.drain(start..) {
+            Self::dec_ref_if_ptr(argument);
+        }
+    }
+
+    fn push_native_result(
+        &mut self,
+        status: crate::RAP_Status,
+        result: crate::RAP_Value,
+        error: &[c_char],
+    ) -> Result<(), InterpreterError> {
+        if status != crate::RAP_NATIVE_OK as crate::RAP_Status {
+            // The C bridge guarantees a NUL-terminated buffer.
+            let message = unsafe { CStr::from_ptr(error.as_ptr()) };
+            return Err(InterpreterError::NativeError(
+                message.to_string_lossy().into_owned(),
+            ));
+        }
+        self.push_owned(Object::new(result))
+    }
+
+    fn push_owned(&mut self, object: Object) -> Result<(), InterpreterError> {
+        if let Err(error) = self.push(object) {
+            Self::dec_ref_if_ptr(object);
+            return Err(error);
+        }
+        Ok(())
     }
 
     fn eval_load_ref(&mut self) -> Result<(), InterpreterError> {
@@ -613,20 +681,70 @@ impl Interpreter {
         become self.dispatch()
     }
 
+    fn eval_foreign_builtin(&mut self, name: Builtin, count: i32) -> Result<(), InterpreterError> {
+        if name == Builtin::Native && count != 4 {
+            return Err(InterpreterError::NativeError(
+                "подкл_си ожидает два аргумента для обёртки или четыре для прямого вызова".into(),
+            ));
+        }
+        let count = usize::try_from(count).map_err(|_| InterpreterError::StackUnderflow)?;
+        let start = self
+            .operand_stack
+            .len()
+            .checked_sub(count)
+            .ok_or(InterpreterError::StackUnderflow)?;
+        #[cfg(all(feature = "ffi", not(target_family = "wasm")))]
+        let result = self.foreign.builtin(name, &self.operand_stack[start..]);
+        #[cfg(not(all(feature = "ffi", not(target_family = "wasm"))))]
+        let result: Result<Object, String> =
+            Err("Прямые вызовы C требуют сборки с --features ffi на нативной платформе".into());
+        self.release_native_operands(start);
+        self.push_owned(result.map_err(InterpreterError::NativeError)?)
+    }
+
     fn eval_call_builtin(&mut self) -> Result<(), InterpreterError> {
         // println!("in eval_call_builtin: {:?}", instr);
 
-        let subopcode = self.current_opcode & 0x0f;
+        let subopcode = self.current_opcode - 0x70;
         let name = Builtin::try_from(subopcode)
             .map_err(|_| InterpreterError::InvalidOpcode(self.current_opcode))?;
 
-        let n = if [0x0, 0x1].contains(&subopcode) {
+        let n = if name.has_argument_count() {
             self.decoder.next::<i32>()?
         } else {
             0
         };
 
         match name {
+            Builtin::Native if n == 2 => {
+                let start = self
+                    .operand_stack
+                    .len()
+                    .checked_sub(2)
+                    .ok_or(InterpreterError::NotEnoughArguments("подкл_си"))?;
+                let mut result = 0;
+                let mut error = [0 as c_char; 512];
+                let status = unsafe {
+                    crate::RAP_bind_native(
+                        self.operand_stack[start].raw(),
+                        self.operand_stack[start + 1].raw(),
+                        &mut result,
+                        error.as_mut_ptr(),
+                        error.len(),
+                    )
+                };
+                self.release_native_operands(start);
+                self.push_native_result(status, result, &error)?;
+            }
+            Builtin::Native
+            | Builtin::CType
+            | Builtin::CStruct
+            | Builtin::CValue
+            | Builtin::CArray
+            | Builtin::CField
+            | Builtin::CElement => {
+                self.eval_foreign_builtin(name, n)?;
+            }
             Builtin::Llength => {
                 let obj = self.pop()?;
 
@@ -1641,6 +1759,7 @@ pub enum InterpreterError {
     InvalidVariantSchema(i32),
     InvalidFieldIndex,
     CallableArityMismatch { expected: usize, actual: usize },
+    NativeError(String),
 }
 
 /// Convert a byte, that couldnt be incoded into an interpreter error.
@@ -1665,6 +1784,7 @@ impl From<DecoderError> for InterpreterError {
 impl core::fmt::Display for InterpreterError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
+            InterpreterError::NativeError(message) => write!(f, "Ошибка C-модуля: {message}"),
             InterpreterError::StackUnderflow => write!(f, "Stack underflow"),
             InterpreterError::EndOfCodeSection => write!(f, "End of code section"),
             InterpreterError::ReadingMoreThenCodeSection => {
@@ -1780,7 +1900,7 @@ mod tests {
         assert_eq!(DISPATCH_INDICES[0x44], 35);
         assert_eq!(DISPATCH_INDICES[0x20], INVALID_HANDLER);
         assert_eq!(DISPATCH_INDICES[0x45], INVALID_HANDLER);
-        assert_eq!(DISPATCH_INDICES[0x81], INVALID_HANDLER);
+        assert_eq!(DISPATCH_INDICES[0x87], INVALID_HANDLER);
     }
 
     #[test]
