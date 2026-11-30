@@ -256,12 +256,11 @@ other than `Lread` and `Lwrite`.
   [`0x86`], [`CALLBUILTIN CElement`], [`i32le n`], [Read an array element by index; requires `n == 2`.],
 )
 
-`CALLC` invokes bytecode and direct libffi callables. Foreign calls borrow their
+`CALLC` invokes bytecode and direct `libffi` callables. Foreign calls borrow their
 arguments for the duration of the call, release the caller's operand references,
 and push one owned result. Binding and conversion errors are returned to the interpreter.
 All instructions in this group always encode the argument count, including zero.
-Their net stack effect is `1 - n`; they require `n` operands. Opcodes `0x81`–`0x86`
-and the binding operation require the native `ffi` build feature.
+Their net stack effect is `1 - n`. they require `n` operands.
 
 = Summary Table
 
