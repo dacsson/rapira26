@@ -40,6 +40,10 @@ struct Cli {
     #[arg(required = true)]
     файлы: Vec<PathBuf>,
 
+    /// Аргументы программы после -- (доступны через АРГИ())
+    #[arg(last = true, value_name = "АРГУМЕНТ")]
+    аргументы: Vec<String>,
+
     /// Вывести выбранное представление программы и выйти
     #[arg(long, value_enum)]
     дамп: Option<DumpTarget>,
@@ -101,6 +105,7 @@ fn run_interpreter_bytes(
     content: Vec<u8>,
     dump: Option<DumpTarget>,
     output_path: Option<&Path>,
+    arguments: &[String],
 ) -> Result<(), Box<dyn std::error::Error>> {
     if dump == Some(DumpTarget::RbcBin) {
         return Ok(write_output(&content, output_path)?);
@@ -119,7 +124,7 @@ fn run_interpreter_bytes(
         None | Some(DumpTarget::RbcBin) => {}
     }
     let decoder = Decoder::new(bytefile);
-    let mut interp = Interpreter::new(decoder);
+    let mut interp = Interpreter::with_arguments(decoder, arguments)?;
     interp.run()?;
 
     Ok(())
@@ -227,7 +232,7 @@ fn main() {
             std::process::exit(1);
         });
 
-        run_interpreter_bytes(bytes, dump, output_path).unwrap_or_else(|error| {
+        run_interpreter_bytes(bytes, dump, output_path, &cli.аргументы).unwrap_or_else(|error| {
             eprintln!("Интерпретатор не справился: {error}");
             std::process::exit(1);
         });
@@ -347,10 +352,12 @@ fn main() {
                 std::process::exit(1);
             });
 
-            run_interpreter_bytes(bytefile, dump, output_path).unwrap_or_else(|error| {
-                eprintln!("Интерпретатор не справился: {error}");
-                std::process::exit(1);
-            });
+            run_interpreter_bytes(bytefile, dump, output_path, &cli.аргументы).unwrap_or_else(
+                |error| {
+                    eprintln!("Интерпретатор не справился: {error}");
+                    std::process::exit(1);
+                },
+            );
         }
     }
 }

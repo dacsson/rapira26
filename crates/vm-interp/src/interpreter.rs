@@ -161,6 +161,7 @@ const fn build_dispatch_indices() -> [u8; 256] {
         table[foreign_opcode] = 11;
         foreign_opcode += 1;
     }
+    table[0x87] = 11; // Program arguments use the same counted builtin encoding
     let mut opcode = 0x77;
     while opcode <= 0x7f {
         table[opcode] = 11;
@@ -183,6 +184,8 @@ pub struct Interpreter {
     /// Globals length
     global_areas_size: usize,
     variant_schemas: Vec<RuntimeVariantSchema>,
+    /// Owned program argument tuple, created lazily when no arguments are supplied
+    arguments: Option<Object>,
     #[cfg(all(feature = "ffi", not(target_family = "wasm")))]
     foreign: crate::foreign::ForeignState,
 }
@@ -244,9 +247,47 @@ impl Interpreter {
             current_opcode: 0,
             global_areas_size,
             variant_schemas,
+            arguments: None,
             #[cfg(all(feature = "ffi", not(target_family = "wasm")))]
             foreign: crate::foreign::ForeignState::default(),
         }
+    }
+
+    /// Supplies program arguments (argc/argv alike) before any module initialization runs
+    ///
+    /// Work via `АРГИ()` builtin call returns a tuple (argv) and `#АРГИ()` (argc)
+    pub fn with_arguments(
+        decoder: Decoder,
+        arguments: &[String],
+    ) -> Result<Self, InterpreterError> {
+        if arguments.is_empty() {
+            return Ok(Self::new(decoder));
+        }
+
+        u32::try_from(arguments.len()).map_err(|_| InterpreterError::InvalidLengthForArray)?;
+
+        // Validate all strings before allocating RC runtime values
+        let strings = arguments
+            .iter()
+            .map(|argument| {
+                CString::new(argument.as_str()).map_err(|_| InterpreterError::InvalidCString)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let mut values: Vec<_> = strings
+            .iter()
+            .map(|value| Object::new_string(value))
+            .collect();
+
+        let tuple = Object::new_tuple(values.len(), &mut values);
+
+        for value in values {
+            Self::dec_ref_if_ptr(value);
+        }
+
+        let mut interpreter = Self::new(decoder);
+        interpreter.arguments = Some(tuple);
+        Ok(interpreter)
     }
 
     /// Main interpreter loop
@@ -687,6 +728,15 @@ impl Interpreter {
         };
 
         match name {
+            Builtin::Arguments => {
+                let arguments = *self
+                    .arguments
+                    .get_or_insert_with(|| Object::new_tuple(0, &mut []));
+
+                // The stack gets its own reference, should release it if pushing fails
+                Self::inc_ref_if_ptr(arguments);
+                self.push_owned(arguments)?;
+            }
             Builtin::Native
             | Builtin::CType
             | Builtin::CStruct
@@ -1682,6 +1732,10 @@ impl Drop for Interpreter {
         for object in self.operand_stack.drain(..) {
             Self::dec_ref_if_ptr(object);
         }
+
+        if let Some(arguments) = self.arguments.take() {
+            Self::dec_ref_if_ptr(arguments);
+        }
     }
 }
 
@@ -1840,6 +1894,63 @@ mod tests {
     use super::*;
 
     #[test]
+    fn arguments_stack_overflow_does_not_leak_a_reference() {
+        let decoder = Decoder::new(vm_core::bytefile::Bytefile::new());
+        let mut interpreter = Interpreter::with_arguments(decoder, &["пример".into()]).unwrap();
+        let arguments = interpreter.arguments.unwrap();
+        let object = arguments.as_ptr::<crate::RAP_Object>().unwrap();
+        let original_refcount = unsafe { (*object).refcount };
+        interpreter
+            .operand_stack
+            .resize(MAX_OPERAND_STACK_SIZE, Object::new_empty());
+        interpreter.current_opcode = 0x87;
+
+        assert_eq!(
+            interpreter.eval_call_builtin(),
+            Err(InterpreterError::StackOverflow)
+        );
+        assert_eq!(unsafe { (*object).refcount }, original_refcount);
+        assert_eq!(interpreter.operand_stack.len(), MAX_OPERAND_STACK_SIZE);
+    }
+
+    #[test]
+    fn program_arguments_are_shared_within_each_interpreter_only() {
+        let decoder = || {
+            let mut bytefile = vm_core::bytefile::Bytefile::new();
+            for instruction in [
+                Instruction::BEGIN { args: 0, locals: 0 },
+                Instruction::CALLBUILTIN {
+                    name: Builtin::Arguments,
+                    n: 0,
+                },
+                Instruction::END,
+            ] {
+                bytefile.add_instruction(&instruction).unwrap();
+            }
+            Decoder::new(bytefile)
+        };
+        let mut first = Interpreter::with_arguments(decoder(), &["первый".into()]).unwrap();
+        let mut second = Interpreter::with_arguments(decoder(), &["другой".into()]).unwrap();
+        let mut empty = Interpreter::new(decoder());
+        for interpreter in [&mut first, &mut second, &mut empty] {
+            let result = interpreter.run_with_result().unwrap();
+            assert_eq!(result, interpreter.arguments.unwrap().raw());
+        }
+        assert_ne!(
+            first.arguments.unwrap().raw(),
+            second.arguments.unwrap().raw()
+        );
+        assert_eq!(
+            Object::new(unsafe { RAP_length(empty.arguments.unwrap().raw()) }).unbox(),
+            0
+        );
+        assert!(matches!(
+            Interpreter::with_arguments(decoder(), &["bad\0argument".into()]),
+            Err(InterpreterError::InvalidCString)
+        ));
+    }
+
+    #[test]
     fn foreign_builtins_cannot_consume_global_slots() {
         for (name, count) in [
             (Builtin::Native, 4),
@@ -1897,7 +2008,8 @@ mod tests {
         assert_eq!(DISPATCH_INDICES[0x44], 35);
         assert_eq!(DISPATCH_INDICES[0x20], INVALID_HANDLER);
         assert_eq!(DISPATCH_INDICES[0x45], INVALID_HANDLER);
-        assert_eq!(DISPATCH_INDICES[0x87], INVALID_HANDLER);
+        assert_eq!(DISPATCH_INDICES[0x87], 11);
+        assert_eq!(DISPATCH_INDICES[0x88], INVALID_HANDLER);
     }
 
     #[test]

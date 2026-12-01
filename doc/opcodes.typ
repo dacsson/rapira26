@@ -213,6 +213,8 @@ All opcodes `0x60`–`0x6f` are unused.
   [`i32le n`],
   [Call built-in `Lwrite`. `n` packs the newline flag and argument count; the newline flag is bit `1 << 30`.],
 
+  [`0x72`], [`CALLBUILTIN Llength`], [—], [Replace a tuple, text, or slice with its length.],
+
   [`0x73`],
   [`CALLBUILTIN Tbool`],
   [—],
@@ -236,10 +238,9 @@ All opcodes `0x60`–`0x6f` are unused.
   [`0x7f`], [`CALLBUILTIN Tnull`], [—], [Call built-in `Tnull`.],
 )
 
-Opcode `0x72` is unused. The decoder assigns zero to `n` for all built-ins
-other than `Lread` and `Lwrite`.
+These builtins have no payload except `Lread` and `Lwrite`, which always encode `n`.
 
-== Group `0x8_` — Native Binding
+== Group `0x8_` — Native Binding / Extended Builtins
 
 #table(
   columns: (auto, auto, auto, 1fr),
@@ -254,13 +255,20 @@ other than `Lread` and `Lwrite`.
   [`0x84`], [`CALLBUILTIN CArray`], [`i32le n`], [Construct an owned contiguous array; requires `n == 2`.],
   [`0x85`], [`CALLBUILTIN CField`], [`i32le n`], [Read a struct field by name; requires `n == 2`.],
   [`0x86`], [`CALLBUILTIN CElement`], [`i32le n`], [Read an array element by index; requires `n == 2`.],
+  [`0x87`], [`CALLBUILTIN Arguments`], [—], [Push the program-argument tuple returned by `АРГИ()`. Consumes no stack values.],
 )
 
 `CALLC` invokes bytecode and direct `libffi` callables. Foreign calls borrow their
 arguments for the duration of the call, release the caller's operand references,
 and push one owned result. Binding and conversion errors are returned to the interpreter.
-All instructions in this group always encode the argument count, including zero.
-Their net stack effect is `1 - n`. they require `n` operands.
+Opcodes `0x80`–`0x86` always encode a four-byte argument count, including zero.
+They require `n` operands and have a net stack effect of `1 - n`.
+
+Opcode `0x87` has no payload and a stack effect of `+1`. The compiler rejects
+calls to `АРГИ` with arguments. Program arguments are supplied at execution time
+and are never stored in the bytefile.
+
+Bytes `0x88`–`0x8f` and the complete range `0x90`–`0xff` remain unallocated.
 
 = Summary Table
 
@@ -326,6 +334,7 @@ additional bytes the instruction consumes beyond the opcode byte itself.
   [`0x5e`], [`ISVARIANT`], [`4`],
   [`0x70`], [`CALLBUILTIN Lread`], [`4`],
   [`0x71`], [`CALLBUILTIN Lwrite`], [`4`],
+  [`0x72`], [`CALLBUILTIN Llength`], [`0`],
   [`0x73`], [`CALLBUILTIN Tbool`], [`0`],
   [`0x74`], [`CALLBUILTIN Ttext`], [`0`],
   [`0x75`], [`BOOL`], [`1`],
@@ -346,4 +355,5 @@ additional bytes the instruction consumes beyond the opcode byte itself.
   [`0x84`], [`CALLBUILTIN CArray`], [`4`],
   [`0x85`], [`CALLBUILTIN CField`], [`4`],
   [`0x86`], [`CALLBUILTIN CElement`], [`4`],
+  [`0x87`], [`CALLBUILTIN Arguments`], [`0`],
 )

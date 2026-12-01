@@ -1,4 +1,5 @@
 pub mod ast;
+mod builtins;
 pub mod codegen;
 pub mod lexer;
 pub mod module;

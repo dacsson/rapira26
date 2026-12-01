@@ -11,6 +11,36 @@ use annotate_snippets::{AnnotationKind, Level, Renderer, Snippet};
 /// Pretty error output
 pub fn pretty_parse_error(source: &str, path: &str, err: ParseError) -> String {
     match err {
+        ParseError::BuiltinArity {
+            position_start,
+            position_end,
+            name,
+            expected,
+            actual,
+        } => {
+            let arguments_word = match (expected % 10, expected % 100) {
+                (1, remainder) if remainder != 11 => "аргумент",
+                (2..=4, remainder) if !(12..=14).contains(&remainder) => "аргумента",
+                _ => "аргументов",
+            };
+
+            let report = &[Level::ERROR
+                .with_name(Some("Упс, ошибка"))
+                .primary_title("неверное число аргументов")
+                .element(
+                    Snippet::source(source).path(path).annotation(
+                        AnnotationKind::Primary
+                            .span(position_start..position_end)
+                            .label(format!(
+                                "{name} ожидает {expected} {arguments_word}, получено {actual}"
+                            )),
+                    ),
+                )];
+
+            Renderer::styled()
+                .decor_style(DecorStyle::Unicode)
+                .render(report)
+        }
         ParseError::LexerError(LexerError { position, message }) => {
             let report = &[Level::ERROR
                 .with_name(Some("Упс, ошибка"))

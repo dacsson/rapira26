@@ -9,6 +9,13 @@ use crate::module::{AbsolutModulePath, Module};
 #[derive(Debug)]
 pub enum ParseError {
     LexerError(LexerError),
+    BuiltinArity {
+        position_start: usize,
+        position_end: usize,
+        name: String,
+        expected: usize,
+        actual: usize,
+    },
     UnexpectedToken {
         position_start: usize,
         position_end: usize,
@@ -406,6 +413,28 @@ impl<'input> Parser<'input> {
         Ok(Spannable::new(stmt.node, (pos_start, pos_end)))
     }
 
+    /// Checks fixed builtin arity without changing ordinary call syntax.
+    fn check_builtin_arity(
+        &self,
+        function: &Spannable<Expr>,
+        actual: usize,
+    ) -> Result<(), ParseError> {
+        if let Expr::Name(name) = &function.node {
+            if let Some(expected) = crate::builtins::fixed_arity(name) {
+                if actual != expected {
+                    return Err(ParseError::BuiltinArity {
+                        position_start: function.position_start,
+                        position_end: function.position_end,
+                        name: name.clone(),
+                        expected,
+                        actual,
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Parse a statement starting with an identifier
     fn parse_ident_statement(&mut self) -> Result<Spannable<Statement>, ParseError> {
         let name = self.expect_ident()?;
@@ -418,9 +447,11 @@ impl<'input> Parser<'input> {
                 let arguments = self.parse_func_arg_list()?;
                 self.expect(&Token::RParen)?;
                 let end_pos = self.positions().1;
+                let procedure = Box::new(Spannable::new(Expr::Name(name), (start_pos, end_pos)));
+                self.check_builtin_arity(&procedure, arguments.len())?;
                 Ok(Spannable::new(
                     Statement::ProcedureCall {
-                        procedure: Box::new(Spannable::new(Expr::Name(name), (start_pos, end_pos))),
+                        procedure,
                         arguments,
                     },
                     (start_pos, end_pos),
@@ -1070,6 +1101,7 @@ impl<'input> Parser<'input> {
                     self.advance(); // consume (
                     let arguments = self.parse_func_arg_list()?;
                     self.expect(&Token::RParen)?;
+                    self.check_builtin_arity(&expr, arguments.len())?;
                     let pos = (expr.position_start, self.positions().1);
                     expr = Spannable::new(
                         Expr::FunctionCall {

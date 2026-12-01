@@ -1,5 +1,9 @@
 use std::path::PathBuf;
 use std::process::Command;
+use vm_core::{
+    bytecode::{Builtin, Instruction},
+    bytefile::Bytefile,
+};
 
 struct TestDirectory(PathBuf);
 impl TestDirectory {
@@ -49,10 +53,7 @@ fn binding_requires_four_arguments() {
         let output = cli().arg(&source).output().unwrap();
         let error = String::from_utf8_lossy(&output.stderr);
         assert!(!output.status.success(), "{expression}");
-        assert!(
-            error.contains("подкл_си ожидает четыре аргумента"),
-            "{error}"
-        );
+        assert!(error.contains("подкл_си ожидает 4 аргумента"), "{error}");
         assert!(!error.contains("panicked"), "{error}");
     }
 }
@@ -60,21 +61,31 @@ fn binding_requires_four_arguments() {
 #[test]
 fn saved_two_argument_bindings_report_the_new_arity() {
     let directory = TestDirectory::new("old_bytecode");
-    let source = directory.0.join("program.rap");
-    let bytefile = directory.0.join("program.rbc");
-    std::fs::write(&source, "ф := подкл_си(\"libm\", \"hypot\")\n").unwrap();
-    let compiled = cli()
-        .args(["--дамп", "rbc-bin", "--вывод"])
-        .arg(&bytefile)
-        .arg(&source)
-        .output()
+    let path = directory.0.join("program.rbc");
+    // Construct old bytecode directly the compiler now rejects this (comptime check)
+    let mut bytefile = Bytefile::new();
+    bytefile.add_string("main".into());
+    let library = bytefile.add_string("libm".into());
+    let symbol = bytefile.add_string("hypot".into());
+    bytefile.add_public_symbol("main", 0).unwrap();
+    bytefile
+        .add_instructions(&[
+            Instruction::BEGIN { args: 0, locals: 0 },
+            Instruction::STRING {
+                index: library as i32,
+            },
+            Instruction::STRING {
+                index: symbol as i32,
+            },
+            Instruction::CALLBUILTIN {
+                name: Builtin::Native,
+                n: 2,
+            },
+            Instruction::END,
+        ])
         .unwrap();
-    assert!(
-        compiled.status.success(),
-        "{}",
-        String::from_utf8_lossy(&compiled.stderr)
-    );
-    let output = cli().arg(&bytefile).output().unwrap();
+    std::fs::write(&path, bytefile.encode()).unwrap();
+    let output = cli().arg(&path).output().unwrap();
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("подкл_си ожидает четыре аргумента"));
 }
