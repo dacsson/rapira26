@@ -1,4 +1,4 @@
-//! Explicit C types, owned native storage, and dynamically bound calls.
+//! C FFI: explicit C types, owned native storage, and dynamically bound calls
 //!
 //! This module trusts user-supplied C signatures, but validates all Rapira
 //! conversions. A wrong declaration can still violate the actual library ABI.
@@ -208,20 +208,23 @@ fn data(value: Object) -> Result<Data> {
 fn tuple(value: Object) -> Result<Vec<Object>> {
     let mut items = std::ptr::null();
     let mut count = 0;
+
     if !unsafe { RAP_borrow_tuple_items(value.raw(), &mut items, &mut count) } {
         return Err("Ожидался кортеж".into());
     }
-    // C malloc(0) is allowed to return NULL.
+
+    // malloc(0) is allowed to return NULL
     if count == 0 {
         return Ok(vec![]);
     }
+
     Ok(unsafe { std::slice::from_raw_parts(items, count) }
         .iter()
         .map(|&v| Object::new(v))
         .collect())
 }
 
-/// Copies Rapira text into owned UTF-8, preserving embedded NULs
+/// Copies Rapira text into owned UTF-8, preserving embedded NULLs
 fn text(value: Object) -> Result<String> {
     let mut pointer = std::ptr::null_mut();
     let mut length = 0;
@@ -235,11 +238,13 @@ fn text(value: Object) -> Result<String> {
             error.len(),
         )
     };
+
     if !success {
         return Err(unsafe { CStr::from_ptr(error.as_ptr()) }
             .to_string_lossy()
             .into_owned());
     }
+
     let bytes = unsafe { std::slice::from_raw_parts(pointer.cast::<u8>(), length) }.to_vec();
     unsafe { RAP_free_text_utf8(pointer) };
     String::from_utf8(bytes).map_err(|_| "Некорректный UTF-8".into())
@@ -269,9 +274,11 @@ fn rap_integer(value: i128) -> Result<Object> {
     let range = i32::MIN as i128..=i32::MAX as i128;
     #[cfg(target_pointer_width = "32")]
     let range = -536870912i128..=536870911i128;
+
     if !range.contains(&value) {
         return Err("Результат C не помещается в целое Рапиры".into());
     }
+
     Ok(Object::new_boxed(value as i64))
 }
 
@@ -283,6 +290,7 @@ fn encode(
     target: *mut u8,
     parents: &mut Vec<Rc<Buffer>>,
 ) -> Result<()> {
+    // Checks int range before writing its C repr
     macro_rules! write_int {
         ($native:ty) => {{
             let converted = <$native>::try_from(integer(value)?)
@@ -290,6 +298,7 @@ fn encode(
             unsafe { target.cast::<$native>().write(converted) };
         }};
     }
+
     match ty.scalar {
         Some(Scalar::Void) => return Err("void допустим только как тип результата".into()),
         Some(Scalar::Bool) => {
@@ -314,6 +323,7 @@ fn encode(
         }
         Some(Scalar::Double) => unsafe { target.cast::<f64>().write(number(value)?) },
         Some(Scalar::CString) => {
+            // Copy UTF into storage retained alongside the encoded pointer
             let string = CString::new(text(value)?).map_err(|_| "C-строка содержит NUL")?;
             let buffer = Buffer::new(string.as_bytes_with_nul().len(), 1, vec![], vec![])?;
             unsafe {
@@ -331,6 +341,8 @@ fn encode(
                 unsafe { target.cast::<*mut u8>().write(std::ptr::null_mut()) };
             } else {
                 let source = data(value)?;
+
+                // Arrays supply their base address, ptr values supply the stored address
                 let pointer = if source.length.is_some() {
                     source.address()
                 } else if source.ty.scalar == Some(Scalar::Pointer) {
@@ -343,10 +355,12 @@ fn encode(
             }
         }
         None => {
+            // Require the struct type before copying its bytes
             let source = data(value)?;
             if source.length.is_some() || !Rc::ptr_eq(ty, &source.ty) {
                 return Err(format!("Ожидалась структура C {}", ty.name));
             }
+
             unsafe { std::ptr::copy_nonoverlapping(source.address(), target, ty.size) };
             parents.push(source.buffer);
         }
@@ -358,11 +372,14 @@ fn encode(
 /// `offset` must locate a complete, correctly aligned value of `ty` in the buffer
 fn decode(ty: Rc<CType>, buffer: Rc<Buffer>, offset: usize) -> Result<Object> {
     let pointer = unsafe { buffer.address().add(offset) };
+    // Reject integer results that cannot fit
+    // TODO: stash when tagged ptr is implemented
     macro_rules! read_int {
         ($native:ty) => {
             rap_integer(unsafe { pointer.cast::<$native>().read() } as i128)
         };
     }
+
     match ty.scalar {
         Some(Scalar::Void) => Ok(Object::new_null()),
         Some(Scalar::Bool) => Ok(Object::new_bool(unsafe { pointer.read() } != 0)),
@@ -379,6 +396,8 @@ fn decode(ty: Rc<CType>, buffer: Rc<Buffer>, offset: usize) -> Result<Object> {
         )),
         Some(Scalar::Double) => Ok(Object::new_float(unsafe { pointer.cast::<f64>().read() })),
         Some(Scalar::CString) => Err("cstring допустим только как тип аргумента".into()),
+
+        // Keep structs and pointer storage shared instead of extracting a scalar
         Some(Scalar::Pointer) | None => Ok(wrap(ForeignObject::Data(Data {
             ty,
             buffer,
@@ -411,7 +430,7 @@ impl ForeignState {
         let expected = if name == Builtin::CType {
             1
         } else if name == Builtin::Native {
-            4
+            4 // library, symbol, args, result
         } else {
             2
         };
@@ -424,6 +443,7 @@ impl ForeignState {
         match name {
             Builtin::CType => {
                 let name = text(arguments[0])?;
+
                 let ty = if let Some(ty) = self.types.get(&name) {
                     ty.clone()
                 } else {
@@ -431,6 +451,7 @@ impl ForeignState {
                     self.types.insert(name, ty.clone());
                     ty
                 };
+
                 Ok(wrap(ForeignObject::Type(ty)))
             }
             Builtin::CStruct => self.structure(arguments[0], arguments[1]),
@@ -442,13 +463,16 @@ impl ForeignState {
                 if source.length.is_some() || source.ty.scalar.is_some() {
                     return Err("Ожидалась структура C".into());
                 }
+
                 let name = text(arguments[1])?;
+
                 let field = source
                     .ty
                     .fields
                     .iter()
                     .find(|field| field.name == name)
                     .ok_or_else(|| format!("Нет поля C: {name}"))?;
+
                 decode(
                     field.ty.clone(),
                     source.buffer,
@@ -460,9 +484,11 @@ impl ForeignState {
                 let length = source.length.ok_or("Ожидался массив C")?;
                 let index = usize::try_from(integer(arguments[1])?)
                     .map_err(|_| "Отрицательный индекс C")?;
+
                 if index >= length {
                     return Err("Индекс за границей массива C".into());
                 }
+
                 decode(
                     source.ty.clone(),
                     source.buffer,
@@ -475,13 +501,14 @@ impl ForeignState {
     }
 
     /// Interns a named struct layout
-    //
-    // Repeated declarations must match exactly.
+    ///
+    /// Repeated declarations must match exactly
     fn structure(&mut self, name: Object, fields: Object) -> Result<Object> {
         let name = text(name)?;
         if name.is_empty() {
             return Err("Пустое имя структуры C".into());
         }
+
         let mut definitions = vec![];
         let mut names = HashSet::new();
         for field in tuple(fields)? {
@@ -489,19 +516,24 @@ impl ForeignState {
             if pair.len() != 2 {
                 return Err("Поле C задаётся парой (имя, тип)".into());
             }
+
             let field_name = text(pair[0])?;
             if field_name.is_empty() || !names.insert(field_name.clone()) {
                 return Err("Пустое или повторное имя поля C".into());
             }
+
             let ty = descriptor(pair[1])?;
             if matches!(ty.scalar, Some(Scalar::Void | Scalar::CString)) {
                 return Err("void и cstring недопустимы в полях C".into());
             }
+
             definitions.push((field_name, ty));
         }
+
         if definitions.is_empty() {
             return Err("Пустые структуры C не поддерживаются".into());
         }
+
         if let Some(previous) = self.types.get(&name) {
             if previous.scalar.is_some()
                 || previous.fields.len() != definitions.len()
@@ -513,22 +545,27 @@ impl ForeignState {
             {
                 return Err(format!("Противоречивое объявление типа C: {name}"));
             }
+
             return Ok(wrap(ForeignObject::Type(previous.clone())));
         }
+
         let mut abi = Type::structure(definitions.iter().map(|(_, ty)| ty.abi.clone()));
         let offsets = abi
             .struct_offsets(libffi::middle::ffi_abi_FFI_DEFAULT_ABI)
             .map_err(|error| {
                 format!("Не удалось определить расположение структуры C: {error:?}")
             })?;
+
         let raw = unsafe { &*abi.as_raw_ptr() };
         let size = raw.size;
         let alignment = usize::from(raw.alignment);
+
         let fields = definitions
             .into_iter()
             .zip(offsets)
             .map(|((name, ty), offset)| Field { name, ty, offset })
             .collect();
+
         let ty = Rc::new(CType {
             name: name.clone(),
             scalar: None,
@@ -537,6 +574,7 @@ impl ForeignState {
             size,
             alignment,
         });
+
         self.types.insert(name, ty.clone());
         Ok(wrap(ForeignObject::Type(ty)))
     }
@@ -545,12 +583,14 @@ impl ForeignState {
     fn construct(&self, ty: Object, values: Object, array: bool) -> Result<Object> {
         let ty = descriptor(ty)?;
         let values = tuple(values)?;
+
         if matches!(ty.scalar, Some(Scalar::Void | Scalar::CString)) {
             return Err("void и cstring нельзя хранить в C-данных".into());
         }
         if !array && (ty.scalar.is_some() || values.len() != ty.fields.len()) {
             return Err("Число значений не совпадает с числом полей структуры C".into());
         }
+
         let size = if array {
             ty.size
                 .checked_mul(values.len())
@@ -558,6 +598,7 @@ impl ForeignState {
         } else {
             ty.size
         };
+
         let mut buffer = Buffer::new(size, ty.alignment, vec![], vec![])?;
         let mut parents = vec![];
         for (index, value) in values.iter().enumerate() {
@@ -573,7 +614,9 @@ impl ForeignState {
                 &mut parents,
             )?;
         }
+
         buffer._parents = parents;
+
         Ok(wrap(ForeignObject::Data(Data {
             ty,
             buffer: Rc::new(buffer),
@@ -584,6 +627,7 @@ impl ForeignState {
 
     /// Resolves a library symbol and wraps its cached signature in an owned callable
     fn bind(&mut self, arguments: &[Object]) -> Result<Object> {
+        // Read and validate the requested signature
         let library_name = text(arguments[0])?;
         let symbol_name = text(arguments[1])?;
         let types = tuple(arguments[2])?
@@ -591,24 +635,31 @@ impl ForeignState {
             .map(descriptor)
             .collect::<Result<Vec<_>>>()?;
         let result = descriptor(arguments[3])?;
+
         if types.iter().any(|ty| ty.scalar == Some(Scalar::Void)) {
             return Err("void допустим только как тип результата".into());
         }
+
         if result.scalar == Some(Scalar::CString) {
             return Err("cstring допустим только как тип аргумента".into());
         }
+
         let symbol = CString::new(symbol_name.clone()).map_err(|_| "Имя символа C содержит NUL")?;
         if library_name.contains('\0') {
             return Err("Имя библиотеки C содержит NUL".into());
         }
+
+        // Same symbol can have different declared signatures
         let key = format!(
             "{library_name:?}:{symbol_name:?}:{:?}:{:p}",
             types.iter().map(Rc::as_ptr).collect::<Vec<_>>(),
             Rc::as_ptr(&result)
         );
+
         let function = if let Some(function) = self.functions.get(&key) {
             function.clone()
         } else {
+            // Reuse the library handle or load it once for this interpreter
             let library = if let Some(library) = self.libraries.get(&library_name) {
                 library.clone()
             } else {
@@ -618,15 +669,17 @@ impl ForeignState {
                 self.libraries.insert(library_name, library.clone());
                 library
             };
-            // Only fetch the address here
-            //
-            // libffi supplies the actual call signature
+
+            // Fetch the symbol address, libffi supplies the actual call signature
             let address =
                 unsafe { library.get::<unsafe extern "C" fn()>(symbol.as_bytes_with_nul()) }
                     .map_err(|error| format!("Не найден символ C {symbol_name}: {error}"))?;
             let address = CodePtr::from_fun(*address);
+
+            // Prepare the platforms default C calling convention
             let signature = Cif::try_new(types.iter().map(|ty| ty.abi.clone()), result.abi.clone())
                 .map_err(|error| format!("Недопустимая сигнатура C: {error:?}"))?;
+
             let function = Rc::new(Function {
                 _library: library,
                 address,
@@ -634,12 +687,16 @@ impl ForeignState {
                 arguments: types,
                 result,
             });
+
             self.functions.insert(key, function.clone());
             function
         };
+
+        // Give the runtime callable its own reference to the prepared func
         let arity =
             u32::try_from(function.arguments.len()).map_err(|_| "Слишком много аргументов C")?;
         let payload = Box::into_raw(Box::new(function)).cast();
+
         Ok(Object::new(unsafe {
             RAP_create_foreign_callable(arity, payload, Some(destroy_function))
         }))
@@ -651,10 +708,13 @@ impl ForeignState {
 /// Returns None for a bytecode callable
 /// Foreign calls return an owned result or a conversion error
 pub(crate) fn call(callable: Object, arguments: &[Object]) -> Option<Result<Object>> {
+    // Leave bytecode callables to the interpreters normal call path
     let payload = unsafe { RAP_foreign_callable_payload(callable.raw()) };
     if payload.is_null() {
         return None;
     }
+
+    // Retain the prepared function for this call
     let function = unsafe { &*payload.cast::<Rc<Function>>() }.clone();
     Some(invoke(&function, arguments))
 }
@@ -664,6 +724,8 @@ fn invoke(function: &Function, arguments: &[Object]) -> Result<Object> {
     if arguments.len() != function.arguments.len() {
         return Err("Неверное число аргументов C".into());
     }
+
+    // Convert arguments into aligned storage and retain their deps
     let mut parents = vec![];
     let mut buffers = Vec::with_capacity(arguments.len());
     for (ty, &value) in function.arguments.iter().zip(arguments) {
@@ -671,24 +733,31 @@ fn invoke(function: &Function, arguments: &[Object]) -> Result<Object> {
         encode(ty, value, buffer.address(), &mut parents)?;
         buffers.push(buffer);
     }
-    // libffi may widen integral results to ffi_arg. Reserve a full machine word
-    // and keep its alignment even when the declared result is bool or uint8_t.
+
+    // libffi may widen integral results to ffi_arg -> reserve a full machine word
+    // and keep its alignment even when the declared result is bool or uint8_t
     let result = Buffer::new(
         function.result.size.max(std::mem::size_of::<usize>()),
         function.result.alignment.max(std::mem::align_of::<usize>()),
         parents,
         vec![function._library.clone()],
     )?;
+
+    // Point libffi at each encoded argument
     let native_arguments = buffers
         .iter()
         .map(|buffer| Arg::new(unsafe { &*buffer.address() }))
         .collect::<Vec<_>>();
+
+    // Execute the call using the prepared signature and result storage
     unsafe {
         let output = std::slice::from_raw_parts_mut(result.address(), result.layout.size());
         function
             .signature
             .call_return_into(function.address, &native_arguments, Ret::new(output));
     }
+
+    // Preserve storage and library lifetimes when decoding pointers or structs
     decode(function.result.clone(), Rc::new(result), 0)
 }
 
