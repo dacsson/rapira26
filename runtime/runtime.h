@@ -133,6 +133,8 @@ RAP_Value RAP_input_value(void);
 // CUSTOM TYPES
 
 uint16_t RAP_get_variant_tag(RAP_Value val);
+// Variant tags are unique only within a named type.
+bool RAP_variant_matches(RAP_Value val, const char *name, uint16_t tag);
 
 #define RAP_GET_FIELD(typename, val, field)                                    \
   ((typename *)RAP_PTR_VALUE(val)->variant_val->payload)->field

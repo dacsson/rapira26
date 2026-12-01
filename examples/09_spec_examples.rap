@@ -1,4 +1,4 @@
-подкл "база-строки" (индекс_слова, индекс_символа)
+подкл "текст" (индекс_слова, индекс_символа)
 
 \ The original examples from the spec (Препринт 767), adapted for 0-based indexing.
 \ Examples requiring interactive input are excluded here.

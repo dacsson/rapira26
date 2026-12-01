@@ -379,7 +379,14 @@ RAP_Value RAP_equal(RAP_Value a, RAP_Value b) {
     return RAP_create_logical_obj(true);
   }
 
-  RAP_FATAL_TYPE_OP_ERR("==", a, b);
+  // Preserve errors for kinds without an equality implementation.
+  if (RAP_IS_PTR(a) && RAP_IS_PTR(b) &&
+      RAP_PTR_VALUE(a)->tag == RAP_PTR_VALUE(b)->tag) {
+    RAP_FATAL_TYPE_OP_ERR("==", a, b);
+  }
+
+  // Unrelated value kinds can occur as keys in the same map.
+  return RAP_create_logical_obj(false);
 }
 
 RAP_Value RAP_not_equal(RAP_Value a, RAP_Value b) {

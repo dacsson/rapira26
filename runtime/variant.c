@@ -27,6 +27,11 @@ uint16_t RAP_get_variant_tag(RAP_Value val) {
   return *(uint16_t *)RAP_PTR_VALUE(val)->variant_val->payload;
 }
 
+bool RAP_variant_matches(RAP_Value val, const char *name, uint16_t tag) {
+  return RAP_IS_VARIANT(val) && RAP_get_variant_tag(val) == tag &&
+         strcmp(RAP_PTR_VALUE(val)->variant_val->name, name) == 0;
+}
+
 RAP_Value RAP_get_variant_field(RAP_Value val, const char *field_name) {
   if (!RAP_IS_VARIANT(val))
     RAP_fatal_error("Не существует такого поля у объекта");

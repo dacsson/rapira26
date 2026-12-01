@@ -10,7 +10,7 @@ use crate::{
     RAP_greater_than, RAP_input_text, RAP_input_value, RAP_length, RAP_less_or_equal,
     RAP_less_than, RAP_modulo, RAP_multiply, RAP_negate, RAP_not, RAP_not_equal, RAP_or, RAP_power,
     RAP_round, RAP_set_tuple_item, RAP_set_variant_field_at, RAP_slice_assign, RAP_sqrt,
-    RAP_stringify_object, RAP_subtract, isSMI,
+    RAP_stringify_object, RAP_subtract, RAP_variant_matches, isSMI,
 };
 use core::ffi::{CStr, c_char};
 use core::hint::unlikely;
@@ -574,10 +574,10 @@ impl Interpreter {
 
     fn eval_is_variant(&mut self) -> Result<(), InterpreterError> {
         let id = self.decoder.next::<i32>()?;
-        let tag = self.get_variant_schema(id)?.tag;
+        let schema = self.get_variant_schema(id)?;
+        let (name, tag) = (schema.name, schema.tag);
         let value = self.pop()?;
-        let matches = unsafe { RAP_IS_VARIANT(value.raw()) }
-            && unsafe { RAP_get_variant_tag(value.raw()) } == tag;
+        let matches = unsafe { RAP_variant_matches(value.raw(), name, tag) };
         Self::dec_ref_if_ptr(value);
         self.push(Object::new_bool(matches))?;
         become self.dispatch()

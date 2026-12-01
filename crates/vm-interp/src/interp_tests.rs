@@ -50,6 +50,39 @@ fn boolean(raw: usize) -> bool {
     ((raw >> 2) & 1) != 0
 }
 
+#[test]
+fn variant_patterns_match_both_type_name_and_tag() -> Result<(), Box<dyn std::error::Error>> {
+    let _guard = INTERPRETER_LOCK.lock().unwrap();
+    for (pattern_name, pattern_tag, expected) in [
+        ("Первый", 0, true),
+        ("Другой", 0, false),
+        ("Первый", 1, false),
+        ("Другой", 1, false),
+    ] {
+        let mut bytefile = Bytefile::new();
+        let value_name = bytefile.add_string("Первый".to_owned());
+        let pattern_name = bytefile.add_string(pattern_name.to_owned());
+        for (name_offset, tag) in [(value_name, 0), (pattern_name, pattern_tag)] {
+            bytefile.add_variant_schema(vm_core::bytefile::VariantSchema {
+                name_offset,
+                tag,
+                field_offsets: vec![],
+            });
+        }
+        for instruction in [
+            Instruction::BEGIN { args: 0, locals: 0 },
+            Instruction::VARIANT { schema: 0 },
+            Instruction::ISVARIANT { schema: 1 },
+            Instruction::END,
+        ] {
+            bytefile.add_instruction(&instruction)?;
+        }
+        let mut interpreter = Interpreter::new(Decoder::new(bytefile));
+        assert_eq!(boolean(interpreter.run_with_result()?), expected);
+    }
+    Ok(())
+}
+
 fn binary(left: i32, op: Op, right: i32) -> Vec<Instruction> {
     vec![
         Instruction::CONST { value: left },
@@ -75,6 +108,32 @@ fn eval_integer_arithmetic() -> Result<(), Box<dyn std::error::Error>> {
         assert_eq!(smi(evaluate(&binary(left, op, right))?), expected);
     }
 
+    Ok(())
+}
+
+#[test]
+fn equality_between_unrelated_value_kinds_is_false() -> Result<(), Box<dyn std::error::Error>> {
+    for (left, right) in [
+        (
+            Instruction::CONST { value: 1 },
+            Instruction::BOOL { value: true },
+        ),
+        (Instruction::NULL, Instruction::CONST { value: 0 }),
+        (Instruction::BOOL { value: false }, Instruction::NULL),
+    ] {
+        for (op, expected) in [(Op::EQ, false), (Op::NEQ, true)] {
+            for (left, right) in [(left.clone(), right.clone()), (right.clone(), left.clone())] {
+                assert_eq!(
+                    boolean(evaluate(&[
+                        left,
+                        right,
+                        Instruction::BINOP { op: op.clone() }
+                    ])?),
+                    expected
+                );
+            }
+        }
+    }
     Ok(())
 }
 
