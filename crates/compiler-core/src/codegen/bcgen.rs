@@ -17,7 +17,7 @@ use crate::{
         BinaryOperator, Expr, FunctionDefinition, LValue, Literal, LoopHeader, LoopStatement,
         SelectionStatement, Spannable, Statement, TypeDefinition, UnaryOperator,
     },
-    builtins::BUILTIN_FUNCS,
+    builtins::{BUILTIN_FUNCS, fixed_arity},
     codegen::{CodegenTarget, ModuleMap},
     module::Module,
 };
@@ -126,6 +126,7 @@ pub struct BcGen {
     call_targets: HashMap<String, (String, usize)>,
     variant_constructors: HashMap<String, VariantInfo>,
     field_indices: HashMap<String, i32>,
+    builtin_wrappers: HashMap<String, (Builtin, usize)>,
 }
 
 #[derive(Clone)]
@@ -143,6 +144,7 @@ impl BcGen {
             call_targets: HashMap::new(),
             variant_constructors: HashMap::new(),
             field_indices: HashMap::new(),
+            builtin_wrappers: HashMap::new(),
             env: Env {
                 // TODO: maybe we can use `count_locals` to
                 //       pre-allocate enough indecies?
@@ -377,11 +379,20 @@ impl BcGen {
                         },
                         arity: *arity as i32,
                     });
-                } else {
-                    let Some((index, rel)) = self.env.find_variable(name) else {
-                        panic!("Unknown local variable: {}", name);
-                    };
+                } else if let Some((index, rel)) = self.env.find_variable(name) {
                     instrs.push(Instruction::LOAD { rel, index });
+                } else if let Some(&(_, builtin)) = BUILTIN_FUNCS.iter().find(|(n, _)| name == n) {
+                    let arity = fixed_arity(name).expect("builtin has a fixed arity");
+                    self.builtin_wrappers.insert(name.clone(), (builtin, arity));
+                    instrs.push(Instruction::CLOSURE {
+                        dest: Label {
+                            name: format!("::builtin::<{name}>"),
+                            offset: None,
+                        },
+                        arity: arity as i32,
+                    });
+                } else {
+                    panic!("Unknown local variable: {}", name);
                 }
             }
             Expr::Subscript { collection, index } => {
@@ -1103,6 +1114,7 @@ impl BcGen {
         self.module_globals.clear();
         self.variant_constructors.clear();
         self.field_indices.clear();
+        self.builtin_wrappers.clear();
         let mut module_map = ModuleMap::new();
         let output_path = modules.last().unwrap().path.clone();
         let mut instrs = Vec::new();
@@ -1129,6 +1141,34 @@ impl BcGen {
                 exported_functions.push(Self::qualified_label(module.name.get(), name));
                 instrs.extend(self.emit_function_def(function));
             }
+        }
+
+        // Ordinary bytecode wrappers let builtins travel as callable values.
+        let mut wrappers: Vec<_> = self.builtin_wrappers.iter().collect();
+        wrappers.sort_by_key(|(name, _)| *name);
+        for (name, (builtin, arity)) in wrappers {
+            instrs.push(Instruction::LABEL {
+                name: format!("::builtin::<{name}>"),
+            });
+            instrs.push(Instruction::BEGIN {
+                args: *arity as i32,
+                locals: 0,
+            });
+            for index in 0..*arity {
+                instrs.push(Instruction::LOAD {
+                    rel: ValueRel::Arg,
+                    index: index as i32,
+                });
+            }
+            instrs.push(Instruction::CALLBUILTIN {
+                name: *builtin,
+                n: if builtin.has_argument_count() {
+                    *arity as i32
+                } else {
+                    0
+                },
+            });
+            instrs.push(Instruction::END);
         }
 
         self.bytefile.global_area_size = self.env.global_counter as u32;

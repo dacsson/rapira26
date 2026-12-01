@@ -354,6 +354,16 @@ fn e2e_14_c_buffers() {
 }
 
 #[test]
+fn e2e_15_parsopts() {
+    assert_rap_output("15_parsopts.рап");
+}
+
+#[test]
+fn e2e_16_std_maps_and_options() {
+    assert_rap_output("16_std_maps_and_options.рап");
+}
+
+#[test]
 fn e2e_static_linked_modules() {
     let temp_dir = std::env::temp_dir().join(format!("rapira26_modules_{}", std::process::id()));
     std::fs::create_dir_all(&temp_dir).unwrap();
