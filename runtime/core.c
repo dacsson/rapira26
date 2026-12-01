@@ -376,7 +376,11 @@ void RAP_free_object(RAP_Object *obj) {
   }
   case RAP_OBJECT_TAG_FOREIGN: {
     struct RAP_Foreign *foreign = obj->foreign_val;
-    foreign->destroy(foreign->payload);
+    // We do not throwaway zeroes unlike the FFI callable objects
+    // so we obliged to check it here
+    // TODO: propogate errors in that case?
+    if (foreign->destroy)
+      foreign->destroy(foreign->payload);
     free(foreign);
     break;
   }
