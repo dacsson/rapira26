@@ -200,7 +200,8 @@ impl Decoder {
                 name: Builtin::Lwrite,
             }),
             (0x70, _)
-                if [0x3, 0x4, 0x7, 0x8, 0x9, 0xa, 0xb, 0xc, 0xd, 0xe, 0xf].contains(&subopcode) =>
+                if [0x2, 0x3, 0x4, 0x7, 0x8, 0x9, 0xa, 0xb, 0xc, 0xd, 0xe, 0xf]
+                    .contains(&subopcode) =>
             {
                 Ok(Instruction::CALLBUILTIN {
                     n: 0,
@@ -214,6 +215,10 @@ impl Decoder {
             (0x80, 0x0..=0x6) => Ok(Instruction::CALLBUILTIN {
                 name: Builtin::try_from(byte - 0x70).map_err(|_| DecoderError::from(byte))?,
                 n: self.next::<i32>()?,
+            }),
+            (0x80, 0x7) => Ok(Instruction::CALLBUILTIN {
+                name: Builtin::Arguments,
+                n: 0,
             }),
             _ => Err(DecoderError::InvalidOpcode(byte)),
         }
@@ -401,7 +406,48 @@ mod tests {
     use super::*;
 
     #[test]
-    fn native_binding_round_trips_including_zero_and_invalid_counts() {
+    fn arguments_opcode_has_no_payload_and_preserves_instruction_boundaries() {
+        let instructions = [
+            Instruction::CALLBUILTIN {
+                name: Builtin::Arguments,
+                n: 0,
+            },
+            Instruction::CONST { value: 42 },
+            Instruction::CALLBUILTIN {
+                name: Builtin::CType,
+                n: 0,
+            },
+            Instruction::END,
+        ];
+        let mut bytefile = Bytefile::new();
+        for instruction in &instructions {
+            bytefile.add_instruction(instruction).unwrap();
+        }
+        assert_eq!(
+            bytefile.code_section,
+            [0x87, 0x10, 42, 0, 0, 0, 0x81, 0, 0, 0, 0, 0x16]
+        );
+        let mut decoder = Decoder::new(bytefile);
+        for instruction in instructions {
+            let opcode = decoder.next::<u8>().unwrap();
+            assert_eq!(decoder.decode(opcode).unwrap(), instruction);
+        }
+        assert_eq!(decoder.ip, decoder.code_section_len);
+    }
+
+    #[test]
+    fn extended_opcode_space_remains_unallocated() {
+        let mut decoder = Decoder::new(Bytefile::new());
+        for opcode in 0x88..=0xff {
+            assert_eq!(
+                decoder.decode(opcode),
+                Err(DecoderError::InvalidOpcode(opcode))
+            );
+        }
+    }
+
+    #[test]
+    fn counted_builtins_round_trip_including_zero_and_invalid_counts() {
         for (index, builtin) in [
             Builtin::Native,
             Builtin::CType,

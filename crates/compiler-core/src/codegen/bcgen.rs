@@ -17,32 +17,10 @@ use crate::{
         BinaryOperator, Expr, FunctionDefinition, LValue, Literal, LoopHeader, LoopStatement,
         SelectionStatement, Spannable, Statement, TypeDefinition, UnaryOperator,
     },
+    builtins::BUILTIN_FUNCS,
     codegen::{CodegenTarget, ModuleMap},
     module::Module,
 };
-
-const BUILTIN_FUNCS: [(&str, Builtin); 20] = [
-    ("подкл_си", Builtin::Native),
-    ("си_тип", Builtin::CType),
-    ("си_структура", Builtin::CStruct),
-    ("си_значение", Builtin::CValue),
-    ("си_массив", Builtin::CArray),
-    ("си_поле", Builtin::CField),
-    ("си_элемент", Builtin::CElement),
-    ("abs", Builtin::Abs),
-    ("абс", Builtin::Abs),
-    ("тип_корт", Builtin::Ttuple),
-    ("тип_срез", Builtin::Tslice),
-    ("корень", Builtin::Sqrt),
-    ("sqrt", Builtin::Sqrt),
-    ("целч", Builtin::Floor),
-    ("окрч", Builtin::Round),
-    ("тип_цел", Builtin::Tint),
-    ("тип_пуст", Builtin::Tnull),
-    ("тип_текст", Builtin::Ttext),
-    ("тип_лог", Builtin::Tbool),
-    ("тип_вещ", Builtin::Tfloat),
-];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Context {
@@ -350,11 +328,10 @@ impl BcGen {
                         for argument in arguments {
                             instrs.extend(self.emit_expr(argument));
                         }
-                        // Native binding validates its arity at runtime. The
-                        // other expression builtins have no encoded payload.
+                        // Counted builtins validate their arity at runtime.
                         instrs.push(Instruction::CALLBUILTIN {
                             name: builtin,
-                            n: if builtin.is_foreign() {
+                            n: if builtin.has_argument_count() {
                                 arguments.len() as i32
                             } else {
                                 0
@@ -914,7 +891,7 @@ impl BcGen {
                         }
                         instrs.push(Instruction::CALLBUILTIN {
                             name: builtin,
-                            n: if builtin.is_foreign() {
+                            n: if builtin.has_argument_count() {
                                 arguments.len() as i32
                             } else {
                                 0

@@ -77,6 +77,10 @@ pub enum Builtin {
     CField,
     /// Read a checked C array element
     CElement,
+    /// Return this interpreter's program arguments
+    ///
+    /// Opcode has no payload
+    Arguments,
 }
 
 impl Builtin {
@@ -358,6 +362,7 @@ impl TryFrom<u8> for Builtin {
             0x14 => Ok(Builtin::CArray),
             0x15 => Ok(Builtin::CField),
             0x16 => Ok(Builtin::CElement),
+            0x17 => Ok(Builtin::Arguments),
             _ => Err(()),
         }
     }
@@ -453,6 +458,7 @@ impl From<&Builtin> for &i32 {
             Builtin::CArray => &20,
             Builtin::CField => &21,
             Builtin::CElement => &22,
+            Builtin::Arguments => &23,
         }
     }
 }
