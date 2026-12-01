@@ -658,6 +658,7 @@ impl Interpreter {
             .operand_stack
             .len()
             .checked_sub(count)
+            .filter(|&start| start >= self.global_areas_size)
             .ok_or(InterpreterError::StackUnderflow)?;
         #[cfg(all(feature = "ffi", not(target_family = "wasm")))]
         let result = self.foreign.builtin(name, &self.operand_stack[start..]);
@@ -1837,6 +1838,52 @@ impl From<DecoderError> for RunError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn foreign_builtins_cannot_consume_global_slots() {
+        for (name, count) in [
+            (Builtin::Native, 4),
+            (Builtin::CType, 1),
+            (Builtin::CStruct, 2),
+            (Builtin::CValue, 2),
+            (Builtin::CArray, 2),
+            (Builtin::CField, 2),
+            (Builtin::CElement, 2),
+        ] {
+            for available in 0..count {
+                let mut bytefile = vm_core::bytefile::Bytefile::new();
+                bytefile.global_area_size = 4;
+                bytefile
+                    .add_instruction(&Instruction::CALLBUILTIN { name, n: count })
+                    .unwrap();
+                let mut interpreter = Interpreter::new(Decoder::new(bytefile));
+                interpreter.operand_stack = (0..4 + available)
+                    .map(|value| Object::new_boxed(i64::from(value)))
+                    .collect();
+                let original_stack: Vec<_> = interpreter
+                    .operand_stack
+                    .iter()
+                    .map(|value| value.raw())
+                    .collect();
+                interpreter.current_opcode = interpreter.decoder.next::<u8>().unwrap();
+
+                assert_eq!(
+                    interpreter.eval_call_builtin(),
+                    Err(InterpreterError::StackUnderflow),
+                    "{name:?}: {available} operands for {count} arguments"
+                );
+                assert_eq!(
+                    interpreter
+                        .operand_stack
+                        .iter()
+                        .map(|value| value.raw())
+                        .collect::<Vec<_>>(),
+                    original_stack,
+                    "{name:?} must leave globals and operands intact"
+                );
+            }
+        }
+    }
 
     #[test]
     fn dispatch_table_specializes_variable_access() {
