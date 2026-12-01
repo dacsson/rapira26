@@ -1,5 +1,6 @@
 // Force-link raperr so its `#[no_mangle] runtime_error_description` (a C symbol
 // the runtime archive references via RAP_fatal_error) is present at link time.
+// TODO: fix
 extern crate raperr;
 
 use std::env;
