@@ -368,7 +368,8 @@ fn encode(
     Ok(())
 }
 
-/// Returns an owned Rapira value; struct and pointer results retain the buffer.
+/// Returns an owned Rapira value, mapping NULL pointers to `пусто`
+/// Struct and non-NULL pointer results retain the buffer
 /// `offset` must locate a complete, correctly aligned value of `ty` in the buffer
 fn decode(ty: Rc<CType>, buffer: Rc<Buffer>, offset: usize) -> Result<Object> {
     let pointer = unsafe { buffer.address().add(offset) };
@@ -396,6 +397,9 @@ fn decode(ty: Rc<CType>, buffer: Rc<Buffer>, offset: usize) -> Result<Object> {
         )),
         Some(Scalar::Double) => Ok(Object::new_float(unsafe { pointer.cast::<f64>().read() })),
         Some(Scalar::CString) => Err("cstring допустим только как тип аргумента".into()),
+        Some(Scalar::Pointer) if unsafe { pointer.cast::<*mut c_void>().read().is_null() } => {
+            Ok(Object::new_null())
+        }
 
         // Keep structs and pointer storage shared instead of extracting a scalar
         Some(Scalar::Pointer) | None => Ok(wrap(ForeignObject::Data(Data {
