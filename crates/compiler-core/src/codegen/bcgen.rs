@@ -215,6 +215,71 @@ impl BcGen {
         }
     }
 
+    fn emit_call(
+        &mut self,
+        function: &Spannable<Expr>,
+        arguments: &[Box<Spannable<Expr>>],
+    ) -> Vec<Instruction> {
+        let mut instrs = Vec::new();
+        // A visible variable shadows functions, builtins, and constructors.
+        if let Expr::Name(name) = &function.node
+            && self.env.find_variable(name).is_none()
+        {
+            if let Some(info) = self.variant_constructors.get(name).cloned() {
+                // TODO: remove after SEMA
+                assert_eq!(
+                    arguments.len(),
+                    info.fields.len(),
+                    "wrong constructor arity"
+                );
+                for argument in arguments {
+                    instrs.extend(self.emit_expr(argument));
+                }
+                instrs.push(Instruction::VARIANT {
+                    schema: info.schema,
+                });
+                return instrs;
+            }
+            if let Some(&(_, builtin)) = BUILTIN_FUNCS.iter().find(|(n, _)| name == n) {
+                for argument in arguments {
+                    instrs.extend(self.emit_expr(argument));
+                }
+                // Counted builtins validate their arity at runtime.
+                instrs.push(Instruction::CALLBUILTIN {
+                    name: builtin,
+                    n: if builtin.has_argument_count() {
+                        arguments.len() as i32
+                    } else {
+                        0
+                    },
+                });
+                return instrs;
+            }
+            if self.call_targets.contains_key(name) {
+                for argument in arguments {
+                    instrs.extend(self.emit_expr(argument));
+                }
+                instrs.push(Instruction::CALL {
+                    dest: Label {
+                        name: self.resolve_call_target(name),
+                        offset: None,
+                    },
+                    n: arguments.len() as i32,
+                });
+                return instrs;
+            }
+        }
+
+        instrs.extend(self.emit_expr(function));
+        for argument in arguments {
+            instrs.extend(self.emit_expr(argument));
+        }
+        instrs.push(Instruction::CALLC {
+            arity: arguments.len() as i32,
+        });
+        instrs
+    }
+
     fn emit_expr(&mut self, expr_span: &Spannable<Expr>) -> Vec<Instruction> {
         let expr = &expr_span.node;
         let mut instrs = Vec::new();
@@ -309,63 +374,11 @@ impl BcGen {
             Expr::FunctionCall {
                 function,
                 arguments,
-            } => {
-                if let Expr::Name(name) = &function.node {
-                    if let Some(info) = self.variant_constructors.get(name).cloned() {
-                        // TODO: remove after SEMA
-                        assert_eq!(
-                            arguments.len(),
-                            info.fields.len(),
-                            "wrong constructor arity"
-                        );
-                        for argument in arguments {
-                            instrs.extend(self.emit_expr(argument));
-                        }
-                        instrs.push(Instruction::VARIANT {
-                            schema: info.schema,
-                        });
-                        return instrs;
-                    }
-                    if let Some(&(_, builtin)) = BUILTIN_FUNCS.iter().find(|(n, _)| name == n) {
-                        for argument in arguments {
-                            instrs.extend(self.emit_expr(argument));
-                        }
-                        // Counted builtins validate their arity at runtime.
-                        instrs.push(Instruction::CALLBUILTIN {
-                            name: builtin,
-                            n: if builtin.has_argument_count() {
-                                arguments.len() as i32
-                            } else {
-                                0
-                            },
-                        });
-                        return instrs;
-                    }
-                    if self.call_targets.contains_key(name) {
-                        for argument in arguments {
-                            instrs.extend(self.emit_expr(argument));
-                        }
-                        instrs.push(Instruction::CALL {
-                            dest: Label {
-                                name: self.resolve_call_target(name),
-                                offset: None,
-                            },
-                            n: arguments.len() as i32,
-                        });
-                        return instrs;
-                    }
-                }
-
-                instrs.extend(self.emit_expr(function));
-                for argument in arguments {
-                    instrs.extend(self.emit_expr(argument));
-                }
-                instrs.push(Instruction::CALLC {
-                    arity: arguments.len() as i32,
-                });
-            }
+            } => instrs.extend(self.emit_call(function, arguments)),
             Expr::Name(name) => {
-                if let Some(info) = self.variant_constructors.get(name) {
+                if let Some((index, rel)) = self.env.find_variable(name) {
+                    instrs.push(Instruction::LOAD { rel, index });
+                } else if let Some(info) = self.variant_constructors.get(name) {
                     assert!(info.fields.is_empty(), "constructor requires arguments");
                     instrs.push(Instruction::VARIANT {
                         schema: info.schema,
@@ -379,8 +392,6 @@ impl BcGen {
                         },
                         arity: *arity as i32,
                     });
-                } else if let Some((index, rel)) = self.env.find_variable(name) {
-                    instrs.push(Instruction::LOAD { rel, index });
                 } else if let Some(&(_, builtin)) = BUILTIN_FUNCS.iter().find(|(n, _)| name == n) {
                     let arity = fixed_arity(name).expect("builtin has a fixed arity");
                     self.builtin_wrappers.insert(name.clone(), (builtin, arity));
@@ -893,57 +904,8 @@ impl BcGen {
                 procedure,
                 arguments,
             } => {
-                let mut instrs = vec![];
-
-                if let Expr::Name(name) = &procedure.node {
-                    if let Some(&(_, builtin)) = BUILTIN_FUNCS.iter().find(|(n, _)| name == n) {
-                        for arg in arguments {
-                            instrs.extend(self.emit_expr(arg));
-                        }
-                        instrs.push(Instruction::CALLBUILTIN {
-                            name: builtin,
-                            n: if builtin.has_argument_count() {
-                                arguments.len() as i32
-                            } else {
-                                0
-                            },
-                        });
-                    } else if self.call_targets.contains_key(name) {
-                        for arg in arguments {
-                            instrs.extend(self.emit_expr(arg));
-                        }
-                        instrs.push(Instruction::CALL {
-                            dest: Label {
-                                name: self.resolve_call_target(name),
-                                offset: None,
-                            },
-                            n: arguments.len() as i32,
-                        });
-                    } else {
-                        instrs.extend(self.emit_expr(procedure));
-                        for arg in arguments {
-                            instrs.extend(self.emit_expr(arg));
-                        }
-                        instrs.push(Instruction::CALLC {
-                            arity: arguments.len() as i32,
-                        });
-                    }
-                } else {
-                    // This is the case where the lhs is a callable
-                    // e.g.: `(f(x))(y)` where `f(x)` returns some function `g`
-                    instrs.extend(self.emit_expr(procedure));
-                    for arg in arguments {
-                        instrs.extend(self.emit_expr(arg));
-                    }
-                    instrs.push(Instruction::CALLC {
-                        arity: arguments.len() as i32,
-                    });
-                }
-
-                // Because this is a statement, we need to
-                // discard the return value
+                let mut instrs = self.emit_call(procedure, arguments);
                 instrs.push(Instruction::DROP);
-
                 instrs
             }
             Statement::Input {
